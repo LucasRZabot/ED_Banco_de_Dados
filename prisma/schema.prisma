@@ -15,6 +15,7 @@ enum Role {
   ADMIN      // TI: só gestão de usuários e setores
   FINANCEIRO // coordenação financeira: lançamentos e avaliação de chamados
   REQUESTER  // chefia de setor
+  NUTRITION  // SND: cadastra refeições e monta o cardápio da semana
 }
 
 enum TicketType {
@@ -130,6 +131,7 @@ model User {
   contractsCreated    Contract[]            @relation("ContractCreatedBy")
   attachments         Attachment[]
   notifications       Notification[]
+  menusCreated        Menu[]
 
   @@index([role, active])
   @@index([sectorId])
@@ -531,4 +533,109 @@ model Notification {
   @@unique([userId, dedupeKey])
   @@index([userId, readAt, createdAt])
   @@map("notifications")
+}
+
+// ───────────────────────── Nutrição (SND) ─────────────────────────
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum MealService {
+  BREAKFAST
+  LUNCH
+  SNACK
+  DINNER
+  SUPPER
+}
+
+enum RecipeType {
+  STANDARD
+  SOFT
+  PUREED
+  LIQUID
+  LOW_SODIUM
+  DIABETES
+  ENTERAL
+}
+
+/// Lista fixa de alimentos de um dia e serviço (ex.: Almoço de segunda).
+/// O cardápio da semana copia os itens escolhidos; a refeição não é recriada toda semana.
+model MealTemplate {
+  id        String      @id @default(cuid())
+  weekday   Weekday
+  service   MealService
+  active    Boolean     @default(true)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  items MealItem[]
+
+  @@unique([weekday, service])
+  @@map("meal_templates")
+}
+
+model MealItem {
+  id          String   @id @default(cuid())
+  templateId  String
+  name        String
+  description String
+  quantity    Decimal  @db.Decimal(10, 3)
+  unit        String
+  position    Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  template   MealTemplate    @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  components MenuComponent[]
+
+  @@index([templateId, position])
+  @@map("meal_items")
+}
+
+model Menu {
+  id          String     @id @default(cuid())
+  description String
+  startsOn    DateTime   @db.Date
+  endsOn      DateTime   @db.Date
+  recipeType  RecipeType
+  createdById String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  createdBy  User             @relation(fields: [createdById], references: [id])
+  components MenuComponent[]
+
+  @@index([startsOn, endsOn])
+  @@index([createdById])
+  @@map("menus")
+}
+
+model MenuComponent {
+  id           String      @id @default(cuid())
+  menuId       String
+  weekday      Weekday
+  service      MealService
+  sourceItemId String?
+  name         String
+  description  String
+  quantity     Decimal     @db.Decimal(10, 3)
+  unit         String
+  position     Int         @default(0)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  menu       Menu      @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  sourceItem MealItem? @relation(fields: [sourceItemId], references: [id], onDelete: SetNull)
+
+  @@unique([menuId, sourceItemId])
+  @@index([menuId, weekday, service, position])
+  @@index([sourceItemId])
+  @@map("menu_components")
 }

@@ -56,6 +56,9 @@ export const requireAdmin = () => requireRole("ADMIN");
 /** Lançamentos financeiros e avaliação de chamados. */
 export const requireFinance = () => requireRole("FINANCEIRO");
 
+/** Cardápio e refeições do SND. */
+export const requireNutrition = () => requireRole("NUTRITION");
+
 /** Para route handlers: devolve o usuário ou uma Response de erro pronta. */
 export async function authenticateRequest():
   Promise<{ user: CurrentUser; error?: never } | { user?: never; error: Response }> {
