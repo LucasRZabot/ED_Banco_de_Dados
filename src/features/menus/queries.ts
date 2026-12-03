@@ -1,8 +1,10 @@
 import "server-only";
+import type { MealService } from "@/generated/prisma/enums";
 import { requireNutrition } from "@/lib/dal";
+import { toDateInputValue } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { decimalToInput } from "./format";
-import { mealLabel } from "./labels";
+import { mealLabel, WEEKDAY_LABELS } from "./labels";
 
 function food(row: { id: string; name: string; description: string; quantity: { toString(): string }; unit: string }) {
   return {
@@ -47,6 +49,20 @@ export async function getMealTemplate(id: string) {
   };
 }
 
+/** Todos os alimentos cadastrados naquele serviço, por exemplo todos os itens do almoço. */
+export async function listFoodsForService(service: MealService) {
+  await requireNutrition();
+  const rows = await db.mealItem.findMany({
+    where: { template: { service, active: true } },
+    orderBy: [{ name: "asc" }, { template: { weekday: "asc" } }],
+    include: { template: { select: { weekday: true } } },
+  });
+  return rows.map((row) => ({
+    ...food(row),
+    origin: WEEKDAY_LABELS[row.template.weekday],
+  }));
+}
+
 export async function listMenus() {
   await requireNutrition();
   const rows = await db.menu.findMany({
@@ -86,6 +102,7 @@ export async function getMenu(id: string) {
       sourceItemId: component.sourceItemId,
       weekday: component.weekday,
       service: component.service,
+      servedOn: toDateInputValue(component.servedOn),
     })),
   };
 }

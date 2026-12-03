@@ -35,7 +35,8 @@ export const updateMealItemSchema = foodObject.extend({ id: z.string().trim().mi
 export const manualComponentSchema = foodObject
   .extend({
     menuId: z.string().trim().min(1),
-    templateId: z.string().trim().min(1),
+    day: z.iso.date("Dia inválido."),
+    service: z.enum(MEAL_SERVICES, { error: "Escolha o serviço." }),
   })
   .transform(withDescription);
 

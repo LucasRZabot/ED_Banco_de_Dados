@@ -3,12 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import type { MealService, Weekday } from "@/generated/prisma/enums";
+import type { MealService } from "@/generated/prisma/enums";
 import { Prisma } from "@/generated/prisma/client";
 import { requireNutrition } from "@/lib/dal";
-import { parseDateOnly } from "@/lib/dates";
+import { parseDateOnly, toDateInputValue } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { WEEKDAYS } from "./labels";
+import { weekdayOfDate } from "./selection";
 import {
   manualComponentSchema,
   mealItemSchema,
@@ -48,9 +49,25 @@ async function nextMealPosition(templateId: string) {
   return (last._max.position ?? 0) + 1;
 }
 
-async function nextComponentPosition(menuId: string, weekday: Weekday, service: MealService) {
+async function dayInMenu(menuId: string, ymd: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || toDateInputValue(parseDateOnly(ymd)) !== ymd) {
+    return { error: "Dia inválido." } as const;
+  }
+  const menu = await db.menu.findUnique({
+    where: { id: menuId },
+    select: { startsOn: true, endsOn: true },
+  });
+  if (!menu) return { error: "Cardápio não encontrado." } as const;
+  const servedOn = parseDateOnly(ymd);
+  if (servedOn < menu.startsOn || servedOn > menu.endsOn) {
+    return { error: "Esse dia está fora do período do cardápio." } as const;
+  }
+  return { servedOn, weekday: weekdayOfDate(servedOn) } as const;
+}
+
+async function nextComponentPosition(menuId: string, servedOn: Date, service: MealService) {
   const last = await db.menuComponent.aggregate({
-    where: { menuId, weekday, service },
+    where: { menuId, servedOn, service },
     _max: { position: true },
   });
   return (last._max.position ?? 0) + 1;
@@ -188,34 +205,33 @@ export async function deleteMenu(id: string): Promise<MenuActionState> {
   redirect("/nutricao/cardapios");
 }
 
-export async function includeCatalogItem(menuId: string, itemId: string): Promise<MenuActionState> {
+export async function includeCatalogItem(menuId: string, itemId: string, day: string): Promise<MenuActionState> {
   await requireNutrition();
-  const [menu, item] = await Promise.all([
-    db.menu.findUnique({ where: { id: menuId }, select: { id: true } }),
-    db.mealItem.findUnique({
-      where: { id: itemId },
-      include: { template: { select: { weekday: true, service: true, active: true } } },
-    }),
-  ]);
-  if (!menu) return { error: "Cardápio não encontrado." };
-  if (!item) return { error: "Esse alimento não está mais na refeição." };
+  const target = await dayInMenu(menuId, day);
+  if ("error" in target) return target;
+  const item = await db.mealItem.findUnique({
+    where: { id: itemId },
+    include: { template: { select: { service: true, active: true } } },
+  });
+  if (!item?.template.active) return { error: "Esse alimento não está mais na refeição." };
   try {
     await db.menuComponent.create({
       data: {
         menuId,
-        weekday: item.template.weekday,
+        servedOn: target.servedOn,
+        weekday: target.weekday,
         service: item.template.service,
         sourceItemId: item.id,
         name: item.name,
         description: item.description,
         quantity: item.quantity,
         unit: item.unit,
-        position: await nextComponentPosition(menuId, item.template.weekday, item.template.service),
+        position: await nextComponentPosition(menuId, target.servedOn, item.template.service),
       },
     });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-      return { error: "Esse alimento já está neste cardápio." };
+      return { error: "Esse alimento já está no cardápio deste dia." };
     }
     throw err;
   }
@@ -225,7 +241,8 @@ export async function includeCatalogItem(menuId: string, itemId: string): Promis
 
 export async function includeManualItem(input: {
   menuId: string;
-  templateId: string;
+  day: string;
+  service: string;
   name: string;
   description: string;
   quantity: string;
@@ -234,25 +251,19 @@ export async function includeManualItem(input: {
   await requireNutrition();
   const parsed = manualComponentSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
-  const [menu, template] = await Promise.all([
-    db.menu.findUnique({ where: { id: parsed.data.menuId }, select: { id: true } }),
-    db.mealTemplate.findUnique({
-      where: { id: parsed.data.templateId },
-      select: { weekday: true, service: true, active: true },
-    }),
-  ]);
-  if (!menu) return { error: "Cardápio não encontrado." };
-  if (!template) return { error: "Refeição não encontrada." };
+  const target = await dayInMenu(parsed.data.menuId, parsed.data.day);
+  if ("error" in target) return target;
   await db.menuComponent.create({
     data: {
       menuId: parsed.data.menuId,
-      weekday: template.weekday,
-      service: template.service,
+      servedOn: target.servedOn,
+      weekday: target.weekday,
+      service: parsed.data.service,
       name: parsed.data.name,
       description: parsed.data.description,
       quantity: parsed.data.quantity,
       unit: parsed.data.unit,
-      position: await nextComponentPosition(parsed.data.menuId, template.weekday, template.service),
+      position: await nextComponentPosition(parsed.data.menuId, target.servedOn, parsed.data.service),
     },
   });
   touchMenus(parsed.data.menuId);

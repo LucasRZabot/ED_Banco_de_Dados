@@ -1,17 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { decimalToInput } from "@/features/menus/format";
 import { menuHeaderSchema, quantitySchema } from "@/features/menus/schemas";
-import { availableCatalogItems, weekdayDates } from "@/features/menus/selection";
+import { periodDays, weekdayDates, weekdayOfDate, withIncludedFlag } from "@/features/menus/selection";
 import { parseDateOnly } from "@/lib/dates";
 
 describe("seleção do cardápio", () => {
-  it("esconde o alimento que já foi transferido", () => {
+  it("mantém a lista do almoço e marca o que já entrou no dia", () => {
     const catalog = [
       { id: "arroz", name: "Arroz" },
       { id: "feijao", name: "Feijão" },
     ];
-    const available = availableCatalogItems(catalog, new Set(["arroz"]));
-    expect(available.map((item) => item.id)).toEqual(["feijao"]);
+    const marked = withIncludedFlag(catalog, new Set(["arroz"]));
+    expect(marked.map((item) => item.name)).toEqual(["Arroz", "Feijão"]);
+    expect(marked.find((item) => item.id === "arroz")?.included).toBe(true);
+    expect(marked.find((item) => item.id === "feijao")?.included).toBe(false);
+  });
+
+  it("separa os dias do período", () => {
+    const days = periodDays(parseDateOnly("2026-12-07"), parseDateOnly("2026-12-09"));
+    expect(days.map((date) => date.toISOString().slice(0, 10))).toEqual(["2026-12-07", "2026-12-08", "2026-12-09"]);
+    expect(weekdayOfDate(parseDateOnly("2026-12-07"))).toBe("MONDAY");
   });
 
   it("lista as segundas-feiras dentro do período", () => {

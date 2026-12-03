@@ -8,11 +8,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { MenuBuilder } from "@/features/menus/components/menu-builder";
 import { DeleteMenuButton, MenuForm } from "@/features/menus/components/menu-form";
-import { WEEKDAY_LABELS } from "@/features/menus/labels";
-import { getMealTemplate, getMenu, listMealTemplates } from "@/features/menus/queries";
-import { availableCatalogItems, weekdayDates } from "@/features/menus/selection";
+import { MEAL_SERVICES, WEEKDAY_LABELS } from "@/features/menus/labels";
+import { getMenu, listFoodsForService } from "@/features/menus/queries";
+import { periodDays, weekdayOfDate, withIncludedFlag } from "@/features/menus/selection";
 import { toDateInputValue } from "@/lib/dates";
 import { formatDateOnly } from "@/lib/format";
+import type { MealService } from "@/generated/prisma/enums";
 
 export const metadata: Metadata = { title: "Cardápio" };
 
@@ -36,26 +37,26 @@ async function MenuContent({
   const menu = await getMenu(id);
   if (!menu) notFound();
 
-  const requestedId = Array.isArray(raw.refeicao) ? raw.refeicao[0] : raw.refeicao;
-  const templates = await listMealTemplates();
-  const options = templates.filter((template) => template.active || template.id === requestedId);
-  const selectedRow = options.find((template) => template.id === requestedId) ?? null;
-  const selectedTemplate = selectedRow ? await getMealTemplate(selectedRow.id) : null;
-
-  const included = selectedTemplate
-    ? menu.components.filter(
-        (component) => component.weekday === selectedTemplate.weekday && component.service === selectedTemplate.service,
-      )
+  const requestedDay = Array.isArray(raw.dia) ? raw.dia[0] : raw.dia;
+  const requestedService = Array.isArray(raw.servico) ? raw.servico[0] : raw.servico;
+  const service: MealService = (MEAL_SERVICES as readonly string[]).includes(requestedService ?? "")
+    ? (requestedService as MealService)
+    : "LUNCH";
+  const days = periodDays(menu.startsOn, menu.endsOn).map((date) => {
+    const weekday = weekdayOfDate(date);
+    return {
+      ymd: toDateInputValue(date),
+      dateLabel: formatDateOnly(date),
+      weekdayLabel: WEEKDAY_LABELS[weekday],
+    };
+  });
+  const day = days.find((option) => option.ymd === requestedDay) ?? days[0];
+  const foods = await listFoodsForService(service);
+  const included = day
+    ? menu.components.filter((component) => component.servedOn === day.ymd && component.service === service)
     : [];
   const taken = new Set(included.flatMap((component) => (component.sourceItemId ? [component.sourceItemId] : [])));
-  const available = selectedTemplate ? availableCatalogItems(selectedTemplate.items, taken) : [];
-  const dates = selectedTemplate ? weekdayDates(menu.startsOn, menu.endsOn, selectedTemplate.weekday) : [];
-  const weekdayLabel = selectedTemplate ? WEEKDAY_LABELS[selectedTemplate.weekday] : "";
-  const dateHint = !selectedTemplate
-    ? ""
-    : dates.length
-      ? `Neste período, ${weekdayLabel} cai em ${dates.map((date) => formatDateOnly(date)).join(", ")}.`
-      : `Nenhuma ${weekdayLabel.toLowerCase()} cai entre as datas deste cardápio.`;
+  const catalog = withIncludedFlag(foods, taken);
 
   return (
     <>
@@ -91,36 +92,30 @@ async function MenuContent({
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Montar a refeição</CardTitle>
+          <CardTitle>Montar o dia</CardTitle>
           <CardDescription>
-            Selecione a refeição. À esquerda ficam os alimentos cadastrados nela. À direita, a receita deste cardápio.
-            Incluir transfere o item; Editar e Excluir ajustam só esta semana.
+            À esquerda estão todos os itens do serviço, começando pelo almoço. Clique em um alimento para incluí-lo no cardápio daquele dia, à direita.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <MenuBuilder
-            menuId={menu.id}
-            meals={options.map((template) => ({ id: template.id, label: template.label, itemCount: template.itemCount }))}
-            selected={
-              selectedTemplate
-                ? { id: selectedTemplate.id, label: selectedTemplate.label, dateHint }
-                : null
-            }
-            available={available.map(({ id: itemId, name, description, quantity, unit }) => ({
-              id: itemId,
-              name,
-              description,
-              quantity,
-              unit,
-            }))}
-            included={included.map(({ id: itemId, name, description, quantity, unit }) => ({
-              id: itemId,
-              name,
-              description,
-              quantity,
-              unit,
-            }))}
-          />
+          {day ? (
+            <MenuBuilder
+              menuId={menu.id}
+              service={service}
+              day={day}
+              days={days}
+              catalog={catalog}
+              included={included.map(({ id: itemId, name, description, quantity, unit }) => ({
+                id: itemId,
+                name,
+                description,
+                quantity,
+                unit,
+              }))}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">Defina um período com pelo menos um dia.</p>
+          )}
         </CardContent>
       </Card>
     </>

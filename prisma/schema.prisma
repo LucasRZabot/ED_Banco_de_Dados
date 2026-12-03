@@ -620,6 +620,7 @@ model Menu {
 model MenuComponent {
   id           String      @id @default(cuid())
   menuId       String
+  servedOn     DateTime    @db.Date
   weekday      Weekday
   service      MealService
   sourceItemId String?
@@ -634,8 +635,8 @@ model MenuComponent {
   menu       Menu      @relation(fields: [menuId], references: [id], onDelete: Cascade)
   sourceItem MealItem? @relation(fields: [sourceItemId], references: [id], onDelete: SetNull)
 
-  @@unique([menuId, sourceItemId])
-  @@index([menuId, weekday, service, position])
+  @@unique([menuId, servedOn, service, sourceItemId])
+  @@index([menuId, servedOn, service, position])
   @@index([sourceItemId])
   @@map("menu_components")
 }
