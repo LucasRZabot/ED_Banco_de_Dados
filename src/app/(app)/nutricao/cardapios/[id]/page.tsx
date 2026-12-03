@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton";
 import { MenuBuilder } from "@/features/menus/components/menu-builder";
 import { DeleteMenuButton, MenuForm } from "@/features/menus/components/menu-form";
-import { MEAL_SERVICES, WEEKDAY_LABELS } from "@/features/menus/labels";
+import { MEAL_SERVICES, WEEKDAY_LABELS, weekdaySlug } from "@/features/menus/labels";
 import { getMenu, listFoodsForService } from "@/features/menus/queries";
 import { periodDays, weekdayOfDate, withIncludedFlag } from "@/features/menus/selection";
 import { toDateInputValue } from "@/lib/dates";
@@ -48,6 +48,7 @@ async function MenuContent({
       ymd: toDateInputValue(date),
       dateLabel: formatDateOnly(date),
       weekdayLabel: WEEKDAY_LABELS[weekday],
+      slug: weekdaySlug(weekday),
     };
   });
   const day = days.find((option) => option.ymd === requestedDay) ?? days[0];

@@ -1,10 +1,10 @@
 import "server-only";
-import type { MealService } from "@/generated/prisma/enums";
+import type { MealService, Weekday } from "@/generated/prisma/enums";
 import { requireNutrition } from "@/lib/dal";
 import { toDateInputValue } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { decimalToInput } from "./format";
-import { mealLabel, WEEKDAY_LABELS } from "./labels";
+import { mealLabel, MEAL_SERVICE_LABELS, RECIPE_SERVICES, WEEKDAY_LABELS, WEEKDAYS, weekdaySlug } from "./labels";
 
 function food(row: { id: string; name: string; description: string; quantity: { toString(): string }; unit: string }) {
   return {
@@ -13,6 +13,60 @@ function food(row: { id: string; name: string; description: string; quantity: { 
     description: row.description,
     quantity: decimalToInput(row.quantity),
     unit: row.unit,
+  };
+}
+
+async function ensureRecipeDays() {
+  await db.mealTemplate.createMany({
+    data: WEEKDAYS.flatMap((weekday) => RECIPE_SERVICES.map((service) => ({ weekday, service }))),
+    skipDuplicates: true,
+  });
+}
+
+/** Os sete dias da semana, cada um com café da manhã, almoço, jantar e ceia. */
+export async function listRecipeDays() {
+  await requireNutrition();
+  await ensureRecipeDays();
+  const rows = await db.mealTemplate.findMany({
+    where: { service: { in: [...RECIPE_SERVICES] } },
+    include: { _count: { select: { items: true } } },
+  });
+  return WEEKDAYS.map((weekday) => ({
+    weekday,
+    slug: weekdaySlug(weekday),
+    label: WEEKDAY_LABELS[weekday],
+    services: RECIPE_SERVICES.map((service) => {
+      const row = rows.find((item) => item.weekday === weekday && item.service === service);
+      return {
+        service,
+        label: MEAL_SERVICE_LABELS[service],
+        templateId: row?.id ?? "",
+        itemCount: row?._count.items ?? 0,
+      };
+    }),
+  }));
+}
+
+export async function getRecipeDay(weekday: Weekday) {
+  await requireNutrition();
+  await ensureRecipeDays();
+  const rows = await db.mealTemplate.findMany({
+    where: { weekday, service: { in: [...RECIPE_SERVICES] } },
+    include: { items: { orderBy: [{ position: "asc" }, { name: "asc" }] } },
+  });
+  return {
+    weekday,
+    slug: weekdaySlug(weekday),
+    label: WEEKDAY_LABELS[weekday],
+    services: RECIPE_SERVICES.map((service) => {
+      const row = rows.find((item) => item.service === service);
+      return {
+        service,
+        label: MEAL_SERVICE_LABELS[service],
+        templateId: row?.id ?? "",
+        items: (row?.items ?? []).map(food),
+      };
+    }),
   };
 }
 

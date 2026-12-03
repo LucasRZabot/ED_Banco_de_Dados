@@ -28,12 +28,35 @@ export const WEEKDAY_UTC_DAY: Record<Weekday, number> = {
 };
 
 export const MEAL_SERVICE_LABELS: Record<MealService, string> = {
-  BREAKFAST: "Desjejum",
+  BREAKFAST: "Café da manhã",
   LUNCH: "Almoço",
   SNACK: "Lanche",
   DINNER: "Jantar",
   SUPPER: "Ceia",
 };
+
+/** Refeições do cadastro do dia: café, almoço, jantar e ceia. */
+export const RECIPE_SERVICES = ["BREAKFAST", "LUNCH", "DINNER", "SUPPER"] as const satisfies readonly MealService[];
+
+export const WEEKDAY_SLUGS = {
+  segunda: "MONDAY",
+  terca: "TUESDAY",
+  quarta: "WEDNESDAY",
+  quinta: "THURSDAY",
+  sexta: "FRIDAY",
+  sabado: "SATURDAY",
+  domingo: "SUNDAY",
+} as const;
+
+export function weekdaySlug(weekday: Weekday) {
+  const slug = (Object.entries(WEEKDAY_SLUGS) as [string, Weekday][]).find(([, value]) => value === weekday)?.[0];
+  return slug ?? "segunda";
+}
+
+export function weekdayFromSlug(slug: string): Weekday | null {
+  if (slug in WEEKDAY_SLUGS) return WEEKDAY_SLUGS[slug as keyof typeof WEEKDAY_SLUGS];
+  return null;
+}
 
 export const RECIPE_TYPE_LABELS: Record<RecipeType, string> = {
   STANDARD: "Padrão",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { FieldError } from "@/components/shared/field-error";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { createMealItem, deleteMealItem, updateMealItem } from "../actions";
 import { formatQuantity } from "../format";
 import { UNITS } from "../labels";
+import { filterCatalog } from "../selection";
 
 export type MealFoodRow = {
   id: string;
@@ -29,9 +30,31 @@ export type MealFoodRow = {
 };
 
 export function MealItemManager({ templateId, items }: { templateId: string; items: MealFoodRow[] }) {
+  const [query, setQuery] = useState("");
+  const visible = useMemo(() => filterCatalog(items, query), [items, query]);
+
   return (
     <div className="grid gap-4">
       <CreateMealItemForm templateId={templateId} />
+      <div className="grid gap-2">
+        <Label htmlFor={`busca-${templateId}`} className="sr-only">
+          Pesquisar alimento
+        </Label>
+        <Input
+          id={`busca-${templateId}`}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Pesquisar alimento"
+          autoComplete="off"
+          className="max-w-sm"
+        />
+        {query.trim() ? (
+          <p className="text-xs text-muted-foreground">
+            {visible.length} de {items.length}
+          </p>
+        ) : null}
+      </div>
+      <div className="max-h-[min(60vh,36rem)] overflow-auto">
       <Table>
         <TableHeader>
           <TableRow>
@@ -49,11 +72,18 @@ export function MealItemManager({ templateId, items }: { templateId: string; ite
                 Nenhum alimento nesta refeição. Inclua arroz, feijão e os demais itens do dia.
               </TableCell>
             </TableRow>
+          ) : visible.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                Nenhum alimento encontrado para essa pesquisa.
+              </TableCell>
+            </TableRow>
           ) : (
-            items.map((item) => <MealItemRow key={item.id} item={item} />)
+            visible.map((item) => <MealItemRow key={item.id} item={item} />)
           )}
         </TableBody>
       </Table>
+      </div>
     </div>
   );
 }

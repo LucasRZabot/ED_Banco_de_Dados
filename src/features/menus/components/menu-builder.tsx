@@ -32,7 +32,7 @@ export type BuilderFood = {
   unit: string;
 };
 
-type DayOption = { ymd: string; dateLabel: string; weekdayLabel: string };
+type DayOption = { ymd: string; dateLabel: string; weekdayLabel: string; slug: string };
 type CatalogRow = BuilderFood & { origin: string; included: boolean };
 
 export function MenuBuilder({
@@ -134,7 +134,7 @@ export function MenuBuilder({
           {catalog.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">
               Nenhum alimento cadastrado no {serviceLabel.toLowerCase()}.{" "}
-              <Link href="/nutricao/refeicoes" className="text-primary underline-offset-4 hover:underline">
+              <Link href={`/nutricao/refeicoes/${day.slug}`} className="text-primary underline-offset-4 hover:underline">
                 Cadastrar na refeição
               </Link>
             </p>

@@ -3,45 +3,57 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/shared/page-header";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { MealItemManager } from "@/features/menus/components/meal-item-manager";
-import { getMealTemplate } from "@/features/menus/queries";
+import { RecipeDay } from "@/features/menus/components/recipe-day";
+import { RECIPE_SERVICES, weekdayFromSlug } from "@/features/menus/labels";
+import { getRecipeDay } from "@/features/menus/queries";
+import type { MealService } from "@/generated/prisma/enums";
 
 export const metadata: Metadata = { title: "Refeição" };
 
-export default function MealPage({ params }: PageProps<"/nutricao/refeicoes/[id]">) {
+export default function MealPage({ params, searchParams }: PageProps<"/nutricao/refeicoes/[id]">) {
   return (
     <Suspense fallback={<Skeleton className="h-64" />}>
-      <MealContent params={params} />
+      <MealContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function MealContent({ params }: { params: PageProps<"/nutricao/refeicoes/[id]">["params"] }) {
+async function MealContent({
+  params,
+  searchParams,
+}: {
+  params: PageProps<"/nutricao/refeicoes/[id]">["params"];
+  searchParams: PageProps<"/nutricao/refeicoes/[id]">["searchParams"];
+}) {
   const { id } = await params;
-  const meal = await getMealTemplate(id);
-  if (!meal) notFound();
+  const weekday = weekdayFromSlug(id);
+  if (!weekday) notFound();
+  const raw = await searchParams;
+  const requested = Array.isArray(raw.servico) ? raw.servico[0] : raw.servico;
+  const service: MealService = (RECIPE_SERVICES as readonly string[]).includes(requested ?? "")
+    ? (requested as MealService)
+    : "LUNCH";
+  const day = await getRecipeDay(weekday);
 
   return (
     <>
       <PageHeader
-        title={meal.label}
-        description="Incluir, editar e excluir os alimentos desta refeição. Eles ficam disponíveis para montar o cardápio de qualquer semana."
+        title={day.label}
+        description="Cadastre os alimentos do café da manhã, do almoço, do jantar e da ceia. Depois inclua esses itens no cardápio."
         actions={
-          <Button variant="outline" nativeButton={false} render={<Link href="/nutricao/refeicoes" />}>
-            Voltar
-          </Button>
+          <>
+            <Button variant="outline" nativeButton={false} render={<Link href="/nutricao/refeicoes" />}>
+              Voltar
+            </Button>
+            <Button nativeButton={false} render={<Link href="/nutricao/cardapios" />}>
+              Ir para o cardápio
+            </Button>
+          </>
         }
       />
-      {meal.active ? null : <Badge variant="destructive">Refeição inativa</Badge>}
-      <Card>
-        <CardContent>
-          <MealItemManager templateId={meal.id} items={meal.items} />
-        </CardContent>
-      </Card>
+      <RecipeDay slug={day.slug} groups={day.services} initialService={service} />
     </>
   );
 }

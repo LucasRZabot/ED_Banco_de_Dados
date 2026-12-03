@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decimalToInput } from "@/features/menus/format";
 import { menuHeaderSchema, quantitySchema } from "@/features/menus/schemas";
+import { weekdayFromSlug, weekdaySlug } from "@/features/menus/labels";
 import { filterCatalog, periodDays, weekdayDates, weekdayOfDate, withIncludedFlag } from "@/features/menus/selection";
 import { parseDateOnly } from "@/lib/dates";
 
@@ -26,6 +27,13 @@ describe("seleção do cardápio", () => {
     expect(filterCatalog(catalog, "feijao").map((item) => item.id)).toEqual(["1"]);
     expect(filterCatalog(catalog, "terca").map((item) => item.id)).toEqual(["3"]);
     expect(filterCatalog(catalog, "xyz")).toEqual([]);
+  });
+
+  it("reconhece o dia da semana pelo endereço da refeição", () => {
+    expect(weekdayFromSlug("segunda")).toBe("MONDAY");
+    expect(weekdayFromSlug("domingo")).toBe("SUNDAY");
+    expect(weekdayFromSlug("almoco")).toBeNull();
+    expect(weekdaySlug("WEDNESDAY")).toBe("quarta");
   });
 
   it("separa os dias do período", () => {
