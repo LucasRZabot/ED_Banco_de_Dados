@@ -42,9 +42,36 @@ export const manualComponentSchema = foodObject
 
 export const updateComponentSchema = foodObject.extend({ id: z.string().trim().min(1) }).transform(withDescription);
 
+const servedAtSchema = z
+  .string()
+  .trim()
+  .refine((value) => value === "" || /^([01]\d|2[0-3]):[0-5]\d$/.test(value), "Informe a hora no formato 00:00.");
+
+const durationSchema = z
+  .string()
+  .trim()
+  .transform((value) => (value === "" ? null : value))
+  .refine((value) => value == null || (/^\d+$/.test(value) && Number(value) <= 1440), "Informe a duração em minutos, até 1440.");
+
+const mealDetailFields = {
+  description: z.string().trim().max(160, "Descrição longa demais.").optional().default(""),
+  servedAt: servedAtSchema.optional().default(""),
+  durationMinutes: durationSchema.optional().default(null),
+  audience: z.enum(["PATIENT", "PROFESSIONAL"]).optional().default("PATIENT"),
+  reportGroup: z.string().trim().max(160, "Grupo longo demais.").optional().default(""),
+  organization: z.string().trim().max(120, "Organização longa demais.").optional().default(""),
+  facility: z.string().trim().max(120, "Recurso longo demais.").optional().default(""),
+};
+
 export const mealTemplateSchema = z.object({
   weekday: z.enum(WEEKDAYS, { error: "Escolha o dia da semana." }),
   service: z.enum(MEAL_SERVICES, { error: "Escolha o serviço." }),
+  ...mealDetailFields,
+});
+
+export const updateMealDetailsSchema = z.object({
+  id: z.string().trim().min(1),
+  ...mealDetailFields,
 });
 
 export const mealWeekSchema = z.object({

@@ -568,12 +568,21 @@ enum RecipeType {
 /// Lista fixa de alimentos de um dia e serviço (ex.: Almoço de segunda).
 /// O cardápio da semana copia os itens escolhidos; a refeição não é recriada toda semana.
 model MealTemplate {
-  id        String      @id @default(cuid())
-  weekday   Weekday
-  service   MealService
-  active    Boolean     @default(true)
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
+  id                String      @id @default(cuid())
+  code              Int         @unique @default(autoincrement())
+  weekday           Weekday
+  service           MealService
+  description       String      @default("")
+  servedAt          String      @default("")
+  durationMinutes   Int?
+  forPatients       Boolean     @default(true)
+  forProfessionals  Boolean     @default(false)
+  reportGroup       String      @default("")
+  organization      String      @default("")
+  facility          String      @default("")
+  active            Boolean     @default(true)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 
   items MealItem[]
 

@@ -23,6 +23,64 @@ async function ensureRecipeDays() {
   });
 }
 
+export type RegistryFood = {
+  id: string;
+  name: string;
+  description: string;
+  quantity: string;
+  unit: string;
+};
+
+export type RegistryMeal = {
+  id: string;
+  code: number;
+  weekday: Weekday;
+  service: MealService;
+  label: string;
+  servedAt: string;
+  durationMinutes: number | null;
+  forPatients: boolean;
+  forProfessionals: boolean;
+  reportGroup: string;
+  organization: string;
+  facility: string;
+  items: RegistryFood[];
+};
+
+/** Refeições ativas no formato da lista: uma linha por dia e serviço. */
+export async function listMealRegistry(): Promise<RegistryMeal[]> {
+  await requireNutrition();
+  await ensureRecipeDays();
+  const rows = await db.mealTemplate.findMany({
+    where: { service: { in: [...RECIPE_SERVICES] }, active: true },
+    orderBy: [{ code: "asc" }],
+    include: { items: { orderBy: [{ position: "asc" }, { name: "asc" }] } },
+  });
+  const weekdayOrder = new Map(WEEKDAYS.map((weekday, index) => [weekday, index]));
+  return rows
+    .map((row) => ({
+      id: row.id,
+      code: row.code,
+      weekday: row.weekday,
+      service: row.service,
+      label: row.description.trim() || mealLabel(row.service, row.weekday).replace(" · ", " "),
+      servedAt: row.servedAt,
+      durationMinutes: row.durationMinutes,
+      forPatients: row.forPatients,
+      forProfessionals: row.forProfessionals,
+      reportGroup: row.reportGroup,
+      organization: row.organization,
+      facility: row.facility,
+      items: row.items.map(food),
+    }))
+    .sort(
+      (a, b) =>
+        (weekdayOrder.get(a.weekday) ?? 0) - (weekdayOrder.get(b.weekday) ?? 0) ||
+        RECIPE_SERVICES.indexOf(a.service as (typeof RECIPE_SERVICES)[number]) -
+          RECIPE_SERVICES.indexOf(b.service as (typeof RECIPE_SERVICES)[number]),
+    );
+}
+
 /** Os sete dias da semana, cada um com café da manhã, almoço, jantar e ceia. */
 export async function listRecipeDays() {
   await requireNutrition();

@@ -15,6 +15,7 @@ import {
   mealItemSchema,
   mealTemplateSchema,
   mealWeekSchema,
+  updateMealDetailsSchema,
   menuHeaderSchema,
   updateComponentSchema,
   updateMealItemSchema,
@@ -73,19 +74,56 @@ async function nextComponentPosition(menuId: string, servedOn: Date, service: Me
   return (last._max.position ?? 0) + 1;
 }
 
+function mealDetailData(data: {
+  description: string;
+  servedAt: string;
+  durationMinutes: string | null;
+  audience: "PATIENT" | "PROFESSIONAL";
+  reportGroup: string;
+  organization: string;
+  facility: string;
+}) {
+  return {
+    description: data.description,
+    servedAt: data.servedAt,
+    durationMinutes: data.durationMinutes == null ? null : Number(data.durationMinutes),
+    forPatients: data.audience === "PATIENT",
+    forProfessionals: data.audience === "PROFESSIONAL",
+    reportGroup: data.reportGroup,
+    organization: data.organization,
+    facility: data.facility,
+  };
+}
+
 export async function createMealTemplate(_prev: MenuActionState, formData: FormData): Promise<MenuActionState> {
   await requireNutrition();
   const parsed = mealTemplateSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return invalid(parsed.error);
-  try {
-    await db.mealTemplate.create({ data: parsed.data });
-  } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-      return { error: "Essa refeição já existe para o dia e o serviço escolhidos." };
-    }
-    throw err;
+  const details = mealDetailData(parsed.data);
+  const existing = await db.mealTemplate.findUnique({
+    where: { weekday_service: { weekday: parsed.data.weekday, service: parsed.data.service } },
+    select: { id: true, active: true },
+  });
+  if (existing?.active) return { error: "Essa refeição já existe para o dia e o serviço escolhidos." };
+  if (existing) {
+    await db.mealTemplate.update({ where: { id: existing.id }, data: { ...details, active: true } });
+  } else {
+    await db.mealTemplate.create({
+      data: { weekday: parsed.data.weekday, service: parsed.data.service, ...details },
+    });
   }
   touchMeals();
+  return { ok: true };
+}
+
+export async function updateMealDetails(_prev: MenuActionState, formData: FormData): Promise<MenuActionState> {
+  await requireNutrition();
+  const parsed = updateMealDetailsSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return invalid(parsed.error);
+  const row = await db.mealTemplate.findUnique({ where: { id: parsed.data.id }, select: { id: true } });
+  if (!row) return { error: "Refeição não encontrada." };
+  await db.mealTemplate.update({ where: { id: row.id }, data: mealDetailData(parsed.data) });
+  touchMeals(row.id);
   return { ok: true };
 }
 
