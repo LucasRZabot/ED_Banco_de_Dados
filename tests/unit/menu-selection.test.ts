@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decimalToInput } from "@/features/menus/format";
 import { menuHeaderSchema, quantitySchema } from "@/features/menus/schemas";
-import { periodDays, weekdayDates, weekdayOfDate, withIncludedFlag } from "@/features/menus/selection";
+import { filterCatalog, periodDays, weekdayDates, weekdayOfDate, withIncludedFlag } from "@/features/menus/selection";
 import { parseDateOnly } from "@/lib/dates";
 
 describe("seleção do cardápio", () => {
@@ -14,6 +14,18 @@ describe("seleção do cardápio", () => {
     expect(marked.map((item) => item.name)).toEqual(["Arroz", "Feijão"]);
     expect(marked.find((item) => item.id === "arroz")?.included).toBe(true);
     expect(marked.find((item) => item.id === "feijao")?.included).toBe(false);
+  });
+
+  it("pesquisa o alimento sem acento e mantém o restante da lista de fora", () => {
+    const catalog = [
+      { id: "1", name: "Feijão", description: "Carioca", origin: "Segunda-feira" },
+      { id: "2", name: "Arroz", description: "Integral", origin: "Segunda-feira" },
+      { id: "3", name: "Purê de batata", description: "Creme", origin: "Terça-feira" },
+    ];
+    expect(filterCatalog(catalog, "").map((item) => item.id)).toEqual(["1", "2", "3"]);
+    expect(filterCatalog(catalog, "feijao").map((item) => item.id)).toEqual(["1"]);
+    expect(filterCatalog(catalog, "terca").map((item) => item.id)).toEqual(["3"]);
+    expect(filterCatalog(catalog, "xyz")).toEqual([]);
   });
 
   it("separa os dias do período", () => {

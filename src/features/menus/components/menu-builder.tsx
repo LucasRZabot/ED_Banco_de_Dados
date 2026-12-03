@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -21,6 +21,7 @@ import { deleteComponent, includeCatalogItem, includeManualItem, updateComponent
 import type { MenuActionState } from "../actions";
 import { formatQuantity } from "../format";
 import { MEAL_SERVICES, MEAL_SERVICE_LABELS, UNITS } from "../labels";
+import { filterCatalog } from "../selection";
 import type { MealService } from "@/generated/prisma/enums";
 
 export type BuilderFood = {
@@ -53,7 +54,9 @@ export function MenuBuilder({
   const [pending, startTransition] = useTransition();
   const [manualOpen, setManualOpen] = useState(false);
   const [editing, setEditing] = useState<BuilderFood | null>(null);
+  const [query, setQuery] = useState("");
   const serviceLabel = MEAL_SERVICE_LABELS[service];
+  const visible = useMemo(() => filterCatalog(catalog, query), [catalog, query]);
 
   function openDay(nextDay: string, nextService: string) {
     router.push(`/nutricao/cardapios/${menuId}?dia=${nextDay}&servico=${nextService}`);
@@ -103,12 +106,31 @@ export function MenuBuilder({
         ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="py-0">
+      <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1.75fr)_minmax(18rem,1fr)]">
+        <Card className="flex h-[min(72vh,48rem)] min-h-[32rem] flex-col py-0">
           <CardHeader className="border-b pt-4">
             <CardTitle>Itens do {serviceLabel}</CardTitle>
-            <CardDescription>Todos os alimentos cadastrados nesse serviço. Clique em um item para incluir no cardápio deste dia.</CardDescription>
+            <CardDescription>
+              {catalog.length} {catalog.length === 1 ? "alimento" : "alimentos"}. Pesquise e clique para incluir no cardápio deste dia.
+            </CardDescription>
           </CardHeader>
+          <div className="border-b px-4 py-3">
+            <Label htmlFor="busca-itens" className="sr-only">
+              Pesquisar alimento
+            </Label>
+            <Input
+              id="busca-itens"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Pesquisar alimento"
+              autoComplete="off"
+            />
+            {query.trim() ? (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {visible.length} de {catalog.length}
+              </p>
+            ) : null}
+          </div>
           {catalog.length === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">
               Nenhum alimento cadastrado no {serviceLabel.toLowerCase()}.{" "}
@@ -116,9 +138,11 @@ export function MenuBuilder({
                 Cadastrar na refeição
               </Link>
             </p>
+          ) : visible.length === 0 ? (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">Nenhum alimento encontrado para essa pesquisa.</p>
           ) : (
-            <ul className="divide-y">
-              {catalog.map((food) => (
+            <ul className="min-h-0 flex-1 divide-y overflow-y-auto">
+              {visible.map((food) => (
                 <li key={food.id}>
                   <button
                     type="button"
@@ -129,7 +153,7 @@ export function MenuBuilder({
                         `${food.name} entrou no cardápio de ${day.weekdayLabel.toLowerCase()}.`,
                       )
                     }
-                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
+                    className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
                   >
                     <span className="min-w-0">
                       <span className="block truncate font-medium">{food.name}</span>
@@ -147,7 +171,7 @@ export function MenuBuilder({
           )}
         </Card>
 
-        <Card className="py-0">
+        <Card className="flex h-[min(72vh,48rem)] min-h-[32rem] flex-col py-0">
           <CardHeader className="border-b pt-4">
             <CardTitle>
               Cardápio de {day.weekdayLabel.toLowerCase()}, {day.dateLabel}
@@ -159,7 +183,7 @@ export function MenuBuilder({
               Nenhum alimento neste dia. Clique em um item do {serviceLabel.toLowerCase()} à esquerda.
             </p>
           ) : (
-            <ul className="divide-y">
+            <ul className="min-h-0 flex-1 divide-y overflow-y-auto">
               {included.map((food) => (
                 <li key={food.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                   <div className="min-w-0">

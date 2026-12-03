@@ -23,6 +23,23 @@ export function withIncludedFlag<T extends { id: string }>(catalog: readonly T[]
   return catalog.map((item) => ({ ...item, included: takenSourceIds.has(item.id) }));
 }
 
+function searchable(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLocaleLowerCase("pt-BR");
+}
+
+/** Filtra a lista do almoço pelo nome, descrição ou dia de origem. Acentos não importam. */
+export function filterCatalog<T extends { name: string; description: string; origin?: string }>(
+  catalog: readonly T[],
+  query: string,
+) {
+  const needle = searchable(query.trim());
+  if (!needle) return [...catalog];
+  return catalog.filter((item) => searchable(`${item.name} ${item.description} ${item.origin ?? ""}`).includes(needle));
+}
+
 /** Datas do período que caem no dia da semana da refeição. Datas em meia-noite UTC. */
 export function weekdayDates(startsOn: Date, endsOn: Date, weekday: Weekday) {
   const target = WEEKDAY_UTC_DAY[weekday];

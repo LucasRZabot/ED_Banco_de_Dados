@@ -94,7 +94,7 @@ async function MenuContent({
         <CardHeader>
           <CardTitle>Montar o dia</CardTitle>
           <CardDescription>
-            À esquerda estão todos os itens do serviço, começando pelo almoço. Clique em um alimento para incluí-lo no cardápio daquele dia, à direita.
+            À esquerda fica a lista do serviço, começando pelo almoço. Pesquise o alimento e clique para incluí-lo no cardápio daquele dia, à direita.
           </CardDescription>
         </CardHeader>
         <CardContent>
