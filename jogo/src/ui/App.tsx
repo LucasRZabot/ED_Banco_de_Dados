@@ -1,19 +1,20 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Game } from "../game/Game";
 import { ClassSelect } from "./ClassSelect";
-import { GameCanvas } from "./GameCanvas";
 import { Hud } from "./hud/Hud";
 import { TouchControls } from "./hud/TouchControls";
-import { InventoryPanel } from "./panels/InventoryPanel";
-import { MapPanel } from "./panels/MapPanel";
-import { NpcDialog } from "./panels/NpcDialog";
-import { OptionsPanel } from "./panels/OptionsPanel";
-import { ProfilePanel } from "./panels/ProfilePanel";
-import { QuestsPanel } from "./panels/QuestsPanel";
-import { ShopPanel } from "./panels/ShopPanel";
 import type { PanelId } from "./panels/types";
 import { QuestBanner } from "./QuestBanner";
 import { GameContext, useGame, useSnapshot } from "./useGame";
+
+const GameCanvas = lazy(() => import("./GameCanvas").then((m) => ({ default: m.GameCanvas })));
+const InventoryPanel = lazy(() => import("./panels/InventoryPanel").then((m) => ({ default: m.InventoryPanel })));
+const MapPanel = lazy(() => import("./panels/MapPanel").then((m) => ({ default: m.MapPanel })));
+const NpcDialog = lazy(() => import("./panels/NpcDialog").then((m) => ({ default: m.NpcDialog })));
+const OptionsPanel = lazy(() => import("./panels/OptionsPanel").then((m) => ({ default: m.OptionsPanel })));
+const ProfilePanel = lazy(() => import("./panels/ProfilePanel").then((m) => ({ default: m.ProfilePanel })));
+const QuestsPanel = lazy(() => import("./panels/QuestsPanel").then((m) => ({ default: m.QuestsPanel })));
+const ShopPanel = lazy(() => import("./panels/ShopPanel").then((m) => ({ default: m.ShopPanel })));
 
 function Screens() {
   const game = useGame();
@@ -52,13 +53,15 @@ function Screens() {
       <Hud open={setPanel} />
       {!panel && !s.dead && <TouchControls />}
       {!panel && <QuestBanner />}
-      {panel === "profile" && <ProfilePanel onClose={close} />}
-      {panel === "inventory" && <InventoryPanel onClose={close} />}
-      {panel === "quests" && <QuestsPanel onClose={close} />}
-      {panel === "map" && <MapPanel onClose={close} />}
-      {panel === "options" && <OptionsPanel onClose={close} />}
-      {panel === "shop" && <ShopPanel onClose={close} />}
-      {panel === "npc" && npcId && <NpcDialog npcId={npcId} onClose={close} />}
+      <Suspense fallback={null}>
+        {panel === "profile" && <ProfilePanel onClose={close} />}
+        {panel === "inventory" && <InventoryPanel onClose={close} />}
+        {panel === "quests" && <QuestsPanel onClose={close} />}
+        {panel === "map" && <MapPanel onClose={close} />}
+        {panel === "options" && <OptionsPanel onClose={close} />}
+        {panel === "shop" && <ShopPanel onClose={close} />}
+        {panel === "npc" && npcId && <NpcDialog npcId={npcId} onClose={close} />}
+      </Suspense>
       {s.dead && (
         <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-rose-950/40 backdrop-blur-[2px]">
           <div className="animate-pop-in text-5xl font-black italic text-white text-outline">VOCÊ CAIU</div>
@@ -80,7 +83,9 @@ export default function App() {
   return (
     <GameContext.Provider value={game}>
       <div className="fixed inset-0 overflow-hidden">
-        <GameCanvas />
+        <Suspense fallback={<div className="absolute inset-0 bg-gradient-to-b from-sky-300 to-emerald-200" />}>
+          <GameCanvas />
+        </Suspense>
         <Screens />
       </div>
     </GameContext.Provider>

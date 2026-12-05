@@ -29,9 +29,10 @@ export const QUALITY_STEPS: QualityStep[] = [
   { label: "Médio", pixelRatio: 1.25, radius: 5, grassRadius: 2, grassDensity: 0.5, lodNear: 1, shadows: true, lite: false },
   { label: "Médio-", pixelRatio: 1, radius: 4, grassRadius: 1, grassDensity: 0.3, lodNear: 1, shadows: false, lite: true },
   { label: "Baixo", pixelRatio: 0.8, radius: 3, grassRadius: 0, grassDensity: 0, lodNear: 0, shadows: false, lite: true },
+  { label: "Mínimo", pixelRatio: 0.6, radius: 2, grassRadius: 0, grassDensity: 0, lodNear: 0, shadows: false, lite: true },
 ];
 
-/** Ladder position that each fixed preset pins. */
+/** Ladder position that each fixed preset pins. The last rung is an Auto-only emergency level. */
 export const PRESET_STEP: Record<Exclude<QualityPref, "auto">, number> = { alto: 0, medio: 2, baixo: 4 };
 
 export const QUALITY_LABELS: Record<QualityPref, string> = { auto: "Auto", baixo: "Baixo", medio: "Médio", alto: "Alto" };

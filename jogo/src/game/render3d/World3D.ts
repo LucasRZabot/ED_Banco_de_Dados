@@ -26,7 +26,10 @@ export interface WorldOptions {
   grassDensity: number;
   /** Chunk distance up to which props keep their full-detail model. */
   lodNear: number;
+  /** Time budget (ms) for chunk generation per frame. */
   budgetMs: number;
+  /** Hard cap on chunks generated per frame, so GPU uploads are spread out too. */
+  maxPerFrame: number;
 }
 
 export interface ViewInfo {
@@ -37,6 +40,8 @@ export interface ViewInfo {
   fz: number;
   /** Horizontal half field of view, radians. */
   halfFov: number;
+  /** Duration of the previous frame, so a slow device can generate proportionally more per frame. */
+  frameMs: number;
 }
 
 const FOLIAGE_A = new THREE.Color("#79cc4f");
@@ -332,11 +337,12 @@ export class World3D {
 
     const start = performance.now();
     let built = 0;
+    const cap = this.opts.maxPerFrame * Math.min(6, Math.max(1, Math.round(view.frameMs / 33)));
     for (const o of this.order) {
       const c = this.chunks.get(key(o.cx, o.cz));
       const lod = this.lodFor(o.cx, o.cz);
       if (c && c.lod === lod) continue;
-      if (built > 0 && performance.now() - start > this.opts.budgetMs) break;
+      if (built >= cap || (built > 0 && performance.now() - start > this.opts.budgetMs)) break;
       this.build(o.cx, o.cz, lod);
       built++;
     }

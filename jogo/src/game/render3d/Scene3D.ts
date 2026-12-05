@@ -88,6 +88,7 @@ export class Scene3D {
   private blockUpUntil = 0;
   private lastUp = 0;
   private lastReal = performance.now();
+  private frameMs = 16;
   private width = 1;
   private height = 1;
   private t = 0;
@@ -143,6 +144,7 @@ export class Scene3D {
       grassDensity: st.grassDensity,
       lodNear: st.lodNear,
       budgetMs: this.mobile ? 3 : 5,
+      maxPerFrame: this.mobile ? 1 : 2,
     });
     this.scene.add(this.world.group);
     this.scene.background = new THREE.Color(FOG);
@@ -605,7 +607,8 @@ export class Scene3D {
     this.overlay.update(g, this.camera, this.width, this.height, this.t);
     this.renderer.render(this.scene, this.camera);
     const now = performance.now();
-    this.trackPerformance(Math.min(1, (now - this.lastReal) / 1000));
+    this.frameMs = Math.min(1000, now - this.lastReal);
+    this.trackPerformance(this.frameMs / 1000);
     this.lastReal = now;
     this.syncPreference();
   }
@@ -614,7 +617,7 @@ export class Scene3D {
     const f = this.v.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     const l = Math.hypot(f.x, f.z) || 1;
     const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * this.camera.aspect);
-    return { x: this.camera.position.x, z: this.camera.position.z, fx: f.x / l, fz: f.z / l, halfFov };
+    return { x: this.camera.position.x, z: this.camera.position.z, fx: f.x / l, fz: f.z / l, halfFov, frameMs: this.frameMs };
   }
 
   /** Caps a value on small screens; unchanged on desktop. */
