@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Nunito", ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #6fbcef;
+  overscroll-behavior: none;
+}
+
+body {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  font-family: var(--font-sans);
+}
+
+canvas {
+  touch-action: none;
+  display: block;
+}
+
+@utility glass {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.12));
+  border: 1.5px solid rgba(255, 255, 255, 0.6);
+  box-shadow:
+    0 8px 30px rgba(20, 40, 80, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 0 0 22px rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+}
+
+@utility glass-dark {
+  background: linear-gradient(160deg, rgba(30, 45, 70, 0.55), rgba(20, 30, 50, 0.4));
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  box-shadow:
+    0 10px 40px rgba(10, 20, 40, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+
+@utility text-outline {
+  text-shadow:
+    0 2px 0 rgba(10, 20, 40, 0.55),
+    0 0 12px rgba(10, 20, 40, 0.35);
+}
+
+@utility pill-blue {
+  background: linear-gradient(180deg, #5fb4ff, #1f7ae0);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 4px 14px rgba(31, 122, 224, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  color: white;
+  font-weight: 800;
+  border-radius: 9999px;
+}
+
+@keyframes pop-in {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes float-up {
+  0% {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  15% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-6px);
+    opacity: 0;
+  }
+}
+
+@keyframes shine {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes orb {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 10px 2px rgba(120, 200, 255, 0.8);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.08);
+    box-shadow: 0 0 18px 6px rgba(160, 220, 255, 0.95);
+  }
+}
+
+@keyframes wobble {
+  0%,
+  100% {
+    transform: scale(1) rotate(-2deg);
+  }
+  50% {
+    transform: scale(1.06) rotate(2deg);
+  }
+}
+
+.animate-pop-in {
+  animation: pop-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+.animate-float-up {
+  animation: float-up 3.2s ease-out both;
+}
+.animate-orb {
+  animation: orb 1.8s ease-in-out infinite;
+}
+.animate-wobble {
+  animation: wobble 0.6s ease-in-out infinite;
+}
+.shine-text {
+  background: linear-gradient(90deg, #ffd23f 0%, #fff6c9 25%, #ffb703 50%, #fff6c9 75%, #ffd23f 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shine 2.4s linear infinite;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}

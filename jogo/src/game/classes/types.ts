@@ -1,0 +1,74 @@
+import type { AttrKey, Attributes } from "../stats/attributes";
+
+export type WeaponType = "fists" | "sword" | "daggers" | "staff" | "bow" | "club" | "axe";
+
+/** Visual description consumed by the procedural humanoid renderer. */
+export interface Appearance {
+  skin: string;
+  hair?: string;
+  hood?: string;
+  hat?: { color: string; band: string };
+  helmet?: string;
+  tunic: string;
+  tunicShade: string;
+  sleeves?: string;
+  pants: string;
+  boots: string;
+  belt?: string;
+  armor?: string;
+  cape?: string;
+  robe?: boolean;
+  shield?: { color: string; rim: string };
+  mask?: string;
+  ears?: "goblin";
+  skeleton?: boolean;
+  glowEyes?: string;
+  weapon: WeaponType;
+  weaponColor?: string;
+  scale?: number;
+}
+
+export interface ProjectileSpec {
+  kind: "arrow" | "orb";
+  speed: number;
+  radius: number;
+  color: string;
+  pierce: number;
+  gravity: number;
+}
+
+export interface AttackSpec {
+  kind: "melee" | "projectile";
+  range: number;
+  cooldown: number;
+  /** Time from press until the hit lands, as fraction of `duration`. */
+  hitAt: number;
+  duration: number;
+  baseDamage: number;
+  scaling: AttrKey;
+  staminaCost: number;
+  manaCost: number;
+  knockback: number;
+  projectile?: ProjectileSpec;
+}
+
+export interface ClassDef {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  accent: string;
+  selectable: boolean;
+  baseAttributes: Attributes;
+  attack: AttackSpec;
+  appearance: Appearance;
+  usesMana: boolean;
+  perks: {
+    critBonus?: number;
+    damageTaken?: number;
+    rollCost?: number;
+    speedMult?: number;
+  };
+  /** Short highlights shown on the class card. */
+  traits: string[];
+}

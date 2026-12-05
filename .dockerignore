@@ -9,3 +9,4 @@ tests
 *.md
 !docs/deploy.md
 /src/generated
+jogo
