@@ -1,30 +1,21 @@
 import { useEffect, useRef } from "react";
-import { render } from "../game/render/renderer";
+import { Scene3D } from "../game/render3d/Scene3D";
 import { useGame } from "./useGame";
 
-/** Owns the canvas, the requestAnimationFrame loop, resizing and mouse input. */
+/** Owns the WebGL canvas, the DOM label overlay, the frame loop and mouse/keyboard camera input. */
 export function GameCanvas() {
   const game = useGame();
-  const ref = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const canvas = ref.current!;
-    const ctx = canvas.getContext("2d", { alpha: false })!;
+    const canvas = canvasRef.current!;
+    const scene = new Scene3D(game, canvas, overlayRef.current!);
+    (window as unknown as { __scene?: Scene3D }).__scene = scene;
     let raf = 0;
     let last = performance.now();
-    let dpr = 1;
 
-    const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-      game.resize(w, h);
-    };
-    resize();
+    const resize = () => scene.resize(window.innerWidth, window.innerHeight);
     window.addEventListener("resize", resize);
     window.addEventListener("orientationchange", resize);
 
@@ -32,13 +23,25 @@ export function GameCanvas() {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       game.update(dt);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      render(game, ctx);
+      scene.frame(dt);
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
 
     const detachKeys = game.input.attach(window);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "KeyG" || e.repeat) return;
+      if (document.pointerLockElement) document.exitPointerLock();
+      else canvas.requestPointerLock?.();
+    };
+    window.addEventListener("keydown", onKey);
+    const onMove = (e: MouseEvent) => {
+      if (document.pointerLockElement === canvas) {
+        game.input.lookDX += e.movementX;
+        game.input.lookDY += e.movementY;
+      }
+    };
+    window.addEventListener("mousemove", onMove);
     const onVisibility = () => document.hidden && game.save();
     document.addEventListener("visibilitychange", onVisibility);
 
@@ -46,32 +49,49 @@ export function GameCanvas() {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
       window.removeEventListener("orientationchange", resize);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousemove", onMove);
       document.removeEventListener("visibilitychange", onVisibility);
       detachKeys();
+      scene.dispose();
+      delete (window as unknown as { __scene?: Scene3D }).__scene;
     };
   }, [game]);
 
-  const mouseAction = (button: number) => (button === 2 ? "roll" : button === 0 ? "attack" : null);
+  const dragging = useRef<number | null>(null);
 
   return (
-    <canvas
-      ref={ref}
-      className="absolute inset-0"
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => {
-        if (e.pointerType !== "mouse") return;
-        const a = mouseAction(e.button);
-        if (a) game.input.press(a, `mouse${e.button}`);
-      }}
-      onPointerUp={(e) => {
-        if (e.pointerType !== "mouse") return;
-        const a = mouseAction(e.button);
-        if (a) game.input.release(a, `mouse${e.button}`);
-      }}
-      onPointerLeave={() => {
-        game.input.release("attack", "mouse0");
-        game.input.release("roll", "mouse2");
-      }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        data-testid="game-canvas"
+        className="absolute inset-0 touch-none"
+        onContextMenu={(e) => e.preventDefault()}
+        onWheel={(e) => {
+          game.input.zoom += e.deltaY;
+        }}
+        onPointerDown={(e) => {
+          if (e.pointerType !== "mouse") return;
+          if (e.button === 0) game.input.press("attack", "mouse0");
+          if (e.button === 2) {
+            dragging.current = e.pointerId;
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }
+        }}
+        onPointerMove={(e) => {
+          if (e.pointerType === "mouse" && dragging.current === e.pointerId) {
+            game.input.lookDX += e.movementX;
+            game.input.lookDY += e.movementY;
+          }
+        }}
+        onPointerUp={(e) => {
+          if (e.pointerType !== "mouse") return;
+          if (e.button === 0) game.input.release("attack", "mouse0");
+          if (e.button === 2) dragging.current = null;
+        }}
+        onPointerLeave={() => game.input.release("attack", "mouse0")}
+      />
+      <div ref={overlayRef} className="pointer-events-none absolute inset-0 overflow-hidden" />
+    </>
   );
 }

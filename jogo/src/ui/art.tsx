@@ -1,10 +1,9 @@
 import type { Appearance } from "../game/classes/types";
-import { createMonster } from "../game/entities/monsterAI";
 import { MONSTERS } from "../game/entities/monsterDefs";
 import type { Item } from "../game/loot/items";
 import { drawHumanoid, idlePose } from "../game/render/humanoid";
 import { drawItemIcon, drawPotion } from "../game/render/icons";
-import { drawMonster } from "../game/render/monsters";
+import { drawMonster, type MonsterLike } from "../game/render/monsters";
 import { CanvasArt } from "./CanvasArt";
 
 export function Portrait({ appearance, size, expression = "neutral" }: { appearance: Appearance; size: number; expression?: "neutral" | "happy" | "angry" }) {
@@ -22,7 +21,26 @@ export function Portrait({ appearance, size, expression = "neutral" }: { appeara
   );
 }
 
-const previewMonsters = new Map<string, ReturnType<typeof createMonster>>();
+const previewMonsters = new Map<string, MonsterLike>();
+
+function previewMonster(kind: string): MonsterLike {
+  const def = MONSTERS[kind];
+  return {
+    def: { kind },
+    w: def.w,
+    h: def.h,
+    facing: 1,
+    anim: 0,
+    squash: 0,
+    hitFlash: 0,
+    dead: false,
+    deathT: 0,
+    state: "idle",
+    stateT: 0,
+    vx: 0,
+    onGround: true,
+  };
+}
 
 export function MonsterIcon({ kind, size }: { kind: string; size: number }) {
   return (
@@ -32,8 +50,7 @@ export function MonsterIcon({ kind, size }: { kind: string; size: number }) {
       draw={(ctx, t, w, h) => {
         let m = previewMonsters.get(kind);
         if (!m) {
-          m = createMonster(kind, 0, MONSTERS[kind]?.levels[0] ?? 1);
-          m.facing = 1;
+          m = previewMonster(kind);
           previewMonsters.set(kind, m);
         }
         const def = MONSTERS[kind];

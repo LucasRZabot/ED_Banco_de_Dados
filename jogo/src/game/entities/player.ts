@@ -11,18 +11,19 @@ import {
   type Attributes,
   type DerivedStats,
 } from "../stats/attributes";
-import type { Body } from "./types";
 
 export type Expression = "neutral" | "angry" | "surprised" | "happy" | "hurt";
 
-export class Player implements Body {
-  x = 300;
+export class Player {
+  x = 0;
   y = 0;
+  z = 105;
   vx = 0;
   vy = 0;
-  w = 40;
-  h = 120;
-  facing: 1 | -1 = 1;
+  vz = 0;
+  yaw = Math.PI;
+  radius = 0.45;
+  height = 1.85;
   onGround = true;
 
   classId = "aldeao";

@@ -2,8 +2,8 @@ import "./classes/builtin";
 import { getClass, hasClass } from "./classes/registry";
 import { Emitter } from "./core/events";
 import { Input } from "./core/input";
-import { approach, chance, clamp, damp, pickWeighted, rand, randInt, sign, uid, overlaps } from "./core/math";
-import { createMonster, GRAVITY, updateMonster } from "./entities/monsterAI";
+import { approach, chance, clamp, damp, pickWeighted, rand, randInt, uid } from "./core/math";
+import { createMonster, GRAVITY, RNG, updateMonster } from "./entities/monsterAI";
 import { MONSTERS } from "./entities/monsterDefs";
 import { Player } from "./entities/player";
 import type { FloatText, LootDrop, Monster, Npc, Particle, Projectile } from "./entities/types";
@@ -13,23 +13,10 @@ import { formatMoney, RARITY_INFO, rarityAtLeast, type Item } from "./loot/items
 import { questDef, type QuestDef } from "./quests/defs";
 import { QuestManager, type QuestSave, type QuestState } from "./quests/manager";
 import type { AttrKey, Attributes } from "./stats/attributes";
-import {
-  biomeAt,
-  biomeLevelAt,
-  BOSS_LAIRS,
-  isSafe,
-  SAFE_ZONE,
-  WAYPOINTS,
-  WORLD_END,
-} from "./world/biomes";
+import { BIOMES, levelAtDistance } from "./world/biomes";
 import { NPCS } from "./world/npcs";
-
-export interface Viewport {
-  w: number;
-  h: number;
-  scale: number;
-  groundY: number;
-}
+import { collide, resetChunkProps } from "./world/props";
+import { biomeAt, getLairs, getWaypoints, getWorldSeed, heightAt, isSafe, SAFE_R, setWorldSeed, slopeAt } from "./world/terrain";
 
 export interface Toast {
   id: string;
@@ -52,20 +39,49 @@ export type GameEvents = {
 };
 
 interface SaveData {
-  v: 1;
+  v: 2;
+  seed: number;
   classId: string;
   level: number;
   xp: number;
   attrPoints: number;
   allocated: Attributes;
   x: number;
+  z: number;
   inventory: InventoryData;
   quests: QuestSave;
   discovered: string[];
   bossesDefeated: string[];
 }
 
-const SAVE_KEY = "ether2050-save-v1";
+const SAVE_KEY = "ether2050-save-v2-3d";
+const SEED_KEY = "ether2050-world-seed";
+const PLAYER_JUMP = 9.5;
+const WALK_DIV = 36;
+
+function urlSeed(): number | null {
+  try {
+    const q = new URLSearchParams(window.location.search).get("seed");
+    if (q && /^-?\d+$/.test(q)) return parseInt(q, 10) | 0;
+  } catch {
+    /* no window (tests) */
+  }
+  return null;
+}
+
+function storedSeed(): number {
+  try {
+    const raw = localStorage.getItem(SEED_KEY);
+    if (raw && /^-?\d+$/.test(raw)) return parseInt(raw, 10) | 0;
+    const s = Math.floor(Math.random() * 2147483000) + 1;
+    localStorage.setItem(SEED_KEY, String(s));
+    return s;
+  } catch {
+    return 1337;
+  }
+}
+
+const tmp = { x: 0, z: 0 };
 
 export class Game {
   readonly input = new Input();
@@ -85,32 +101,60 @@ export class Game {
   mode: "select" | "playing" = "select";
   paused = false;
   time = 0;
-  camX = 300;
-  camY = 0;
+  /** Camera heading: forward on the ground plane is (sin yaw, cos yaw). */
+  camYaw = Math.PI;
+  camPitch = 0.42;
+  camDist = 7.5;
   shakeAmt = 0;
-  view: Viewport = { w: 800, h: 450, scale: 1, groundY: 340 };
   gooT = 0;
   discovered = new Set<string>(["acampamento"]);
   bossesDefeated = new Set<string>();
   bossCooldown = new Map<string, number>();
   interaction: Interaction | null = null;
-  respawnAt = WAYPOINTS[0].x;
+  respawnAt = "acampamento";
   levelUpT = 0;
+  seed = 1;
+  /** Pointer lock / mouse look sensitivity multiplier. */
+  lookSens = 1;
 
   private spawnT = 0;
   private saveT = 0;
   private version = 0;
   private notifyT = 0;
+  private knockT = 0;
   private listeners = new Set<() => void>();
   private snapshot: GameSnapshot | null = null;
 
   constructor() {
+    this.applySeed(urlSeed() ?? storedSeed());
     this.player.setClass("aldeao", this.inventory);
+    this.placeAtWaypoint("acampamento", 0);
     this.quests.onComplete = (def) => {
       this.events.emit("questComplete", def.id);
       this.toast(`Missão concluída: ${def.title}`, "#ffd76a");
       this.notify();
     };
+  }
+
+  private applySeed(seed: number) {
+    this.seed = seed;
+    if (getWorldSeed() !== seed) {
+      setWorldSeed(seed);
+      resetChunkProps();
+    }
+  }
+
+  private placeAtWaypoint(id: string, back = 5) {
+    const wp = getWaypoints().find((w) => w.id === id) ?? getWaypoints()[0];
+    const p = this.player;
+    p.x = wp.x;
+    p.z = wp.z + back;
+    if (id === "vila") p.z = wp.z + 9;
+    p.y = heightAt(p.x, p.z);
+    p.vx = p.vy = p.vz = 0;
+    p.onGround = true;
+    p.yaw = Math.atan2(-p.x, -p.z);
+    this.camYaw = p.yaw;
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -137,12 +181,13 @@ export class Game {
     this.player.xp = 0;
     this.player.attrPoints = 0;
     this.player.setClass(id, this.inventory);
-    this.player.x = WAYPOINTS[0].x;
+    this.placeAtWaypoint("acampamento", 6);
     this.player.happyT = 1.5;
+    this.monsters = [];
     this.quests.start();
     this.mode = "playing";
-    this.burst(this.player.x, 60, cls.accent, 40, 360, "spark");
-    this.burst(this.player.x, 10, "#ffffff", 1, 0, "ring");
+    this.burst(this.player.x, this.player.y + 1, this.player.z, cls.accent, 40, 7, "spark");
+    this.burst(this.player.x, this.player.y + 0.1, this.player.z, "#ffffff", 1, 0, "ring");
     this.toast(`Você agora é um ${cls.name}!`, cls.accent);
     this.save();
     this.notify();
@@ -153,17 +198,23 @@ export class Game {
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return false;
       const d = JSON.parse(raw) as SaveData;
+      this.applySeed(urlSeed() ?? d.seed);
       this.inventory.load(d.inventory);
       this.player.allocated = d.allocated;
       this.player.level = d.level;
       this.player.xp = d.xp;
       this.player.attrPoints = d.attrPoints;
       this.player.setClass(d.classId, this.inventory);
-      this.player.x = clamp(d.x, 100, WORLD_END - 100);
-      this.camX = this.player.x;
+      this.player.x = d.x;
+      this.player.z = d.z;
+      this.player.y = heightAt(d.x, d.z);
+      this.player.onGround = true;
+      this.player.yaw = Math.atan2(-d.x, -d.z);
+      this.camYaw = this.player.yaw;
       this.quests.load(d.quests);
       this.discovered = new Set(d.discovered);
       this.bossesDefeated = new Set(d.bossesDefeated);
+      this.monsters = [];
       this.mode = "playing";
       this.toast("Jornada retomada", "#9fd8ff");
       this.notify();
@@ -175,14 +226,18 @@ export class Game {
 
   save() {
     if (this.mode !== "playing") return;
+    const wp = this.respawnPoint();
+    const p = this.player;
     const d: SaveData = {
-      v: 1,
-      classId: this.player.classId,
-      level: this.player.level,
-      xp: this.player.xp,
-      attrPoints: this.player.attrPoints,
-      allocated: this.player.allocated,
-      x: this.player.dead ? this.respawnAt : this.player.x,
+      v: 2,
+      seed: this.seed,
+      classId: p.classId,
+      level: p.level,
+      xp: p.xp,
+      attrPoints: p.attrPoints,
+      allocated: p.allocated,
+      x: p.dead ? wp.x : p.x,
+      z: p.dead ? wp.z : p.z,
       inventory: this.inventory.serialize(),
       quests: this.quests.serialize(),
       discovered: [...this.discovered],
@@ -193,12 +248,6 @@ export class Game {
     } catch {
       /* storage may be unavailable (private mode) */
     }
-  }
-
-  resize(w: number, h: number) {
-    const portrait = h > w;
-    const scale = Math.min(h / 470, w / 720);
-    this.view = { w, h, scale, groundY: Math.round(h * (portrait ? 0.62 : 0.76)) };
   }
 
   // ---------------------------------------------------------------- UI store
@@ -229,10 +278,11 @@ export class Game {
   update(dt: number) {
     if (!this.paused) {
       this.time += dt;
+      this.updateLook(dt);
       if (this.mode === "playing") {
         this.updatePlayer(dt);
         this.updateSpawns(dt);
-        this.updateBosses(dt);
+        this.updateBosses();
         for (const m of this.monsters) updateMonster(m, this, dt);
         this.monsters = this.monsters.filter((m) => !(m.dead && m.deathT <= 0));
         this.updateProjectiles(dt);
@@ -243,15 +293,35 @@ export class Game {
         this.input.clearQueued();
       }
       this.updateEffects(dt);
-    } else this.input.clearQueued();
-    this.updateCamera(dt);
-
+    } else {
+      this.input.clearQueued();
+      this.input.takeLook();
+    }
+    this.shakeAmt = Math.max(0, this.shakeAmt - dt * 40);
     this.toasts = this.toasts.filter((t) => this.time - t.t < 3.2);
     this.notifyT -= dt;
     if (this.notifyT <= 0) {
       this.notifyT = 1 / 12;
       this.notify();
     }
+  }
+
+  private updateLook(dt: number) {
+    const inp = this.input;
+    const look = inp.takeLook();
+    if (this.mode !== "playing") {
+      this.camYaw += dt * 0.12;
+      this.camPitch = 0.3;
+      this.camDist = 11;
+      return;
+    }
+    this.camYaw -= look.dx * 0.0052 * this.lookSens;
+    this.camPitch = clamp(this.camPitch + look.dy * 0.0038 * this.lookSens, -0.12, 1.25);
+    this.camDist = clamp(this.camDist + look.zoom * 0.008, 4, 15);
+    if (inp.isKey("ArrowLeft")) this.camYaw += 1.9 * dt;
+    if (inp.isKey("ArrowRight")) this.camYaw -= 1.9 * dt;
+    if (inp.isKey("ArrowUp")) this.camPitch = clamp(this.camPitch - 1.2 * dt, -0.12, 1.25);
+    if (inp.isKey("ArrowDown")) this.camPitch = clamp(this.camPitch + 1.2 * dt, -0.12, 1.25);
   }
 
   private updatePlayer(dt: number) {
@@ -266,44 +336,59 @@ export class Game {
     p.slowT = Math.max(0, p.slowT - dt);
     p.potionCd = Math.max(0, p.potionCd - dt);
     p.happyT = Math.max(0, p.happyT - dt);
+    this.knockT = Math.max(0, this.knockT - dt);
     this.gooT = Math.max(0, this.gooT - dt);
     this.levelUpT = Math.max(0, this.levelUpT - dt);
 
     if (p.dead) {
       p.deadT += dt;
-      p.vx = approach(p.vx, 0, 600 * dt);
+      p.vx = approach(p.vx, 0, 30 * dt);
+      p.vz = approach(p.vz, 0, 30 * dt);
       this.physics(dt);
       inp.clearQueued();
       return;
     }
 
-    // Regeneration
     p.staminaDelay = Math.max(0, p.staminaDelay - dt);
     if (p.staminaDelay <= 0) p.stamina = Math.min(s.maxStamina, p.stamina + s.staminaRegen * dt);
     p.mana = Math.min(s.maxMana, p.mana + s.manaRegen * dt);
-    if (isSafe(p.x)) p.hp = Math.min(s.maxHp, p.hp + s.maxHp * 0.06 * dt);
+    if (isSafe(p.x, p.z)) p.hp = Math.min(s.maxHp, p.hp + s.maxHp * 0.06 * dt);
 
-    const move = inp.moveX();
-    const slowMult = p.slowT > 0 ? 0.5 : 1;
+    const mv = inp.moveVec();
+    const fx = Math.sin(this.camYaw);
+    const fz = Math.cos(this.camYaw);
+    const wx = -fz * mv.x + fx * mv.y;
+    const wz = fx * mv.x + fz * mv.y;
+    const mag = Math.hypot(wx, wz);
+    const wet = heightAt(p.x, p.z) < -0.2 && p.onGround ? 0.6 : 1;
+    const slowMult = (p.slowT > 0 ? 0.5 : 1) * wet;
+    const speed = (s.speed / WALK_DIV) * slowMult;
 
     if (p.rolling) {
       p.rollT -= dt;
-      p.vx = p.facing * s.speed * 1.9;
-      if (Math.random() < 0.5) this.burst(p.x - p.facing * 20, 4, "#d9e8c8", 1, 60, "circle");
+      p.vx = Math.sin(p.yaw) * speed * 2.1;
+      p.vz = Math.cos(p.yaw) * speed * 2.1;
+      if (Math.random() < 0.5) this.burst(p.x, p.y + 0.15, p.z, "#d9e8c8", 1, 2, "circle");
     } else {
       const meleeAttacking = p.attacking && p.cls.attack.kind === "melee";
-      const target = move * s.speed * slowMult * (meleeAttacking ? 0.35 : 1);
-      p.vx = approach(p.vx, target, (p.onGround ? 3000 : 1800) * dt);
-      if (move !== 0 && !p.attacking) p.facing = sign(move) as 1 | -1;
-      if (Math.abs(p.vx) > 10 && p.onGround) p.walkPhase += (Math.abs(p.vx) / 52) * dt * 2;
+      const k = meleeAttacking ? 0.35 : 1;
+      if (this.knockT <= 0) {
+        p.vx = approach(p.vx, wx * speed * k, (p.onGround ? 70 : 28) * dt);
+        p.vz = approach(p.vz, wz * speed * k, (p.onGround ? 70 : 28) * dt);
+      }
+      if (mag > 0.1 && !p.attacking) {
+        const target = Math.atan2(wx, wz);
+        p.yaw += angleDelta(p.yaw, target) * Math.min(1, 14 * dt);
+      }
+      if (Math.hypot(p.vx, p.vz) > 0.4 && p.onGround) p.walkPhase += (Math.hypot(p.vx, p.vz) / 1.15) * dt;
 
       if (inp.consume("jump") && p.onGround) {
-        p.vy = 660;
+        p.vy = PLAYER_JUMP;
         p.onGround = false;
-        this.burst(p.x, 4, "#e8f3d8", 6, 120, "circle");
+        this.burst(p.x, p.y + 0.1, p.z, "#e8f3d8", 4, 2.5, "circle");
       }
-      if (inp.consume("roll")) this.tryRoll(move);
-      if ((inp.consume("attack") || inp.isHeld("attack")) && !p.attacking) this.tryAttack();
+      if (inp.consume("roll")) this.tryRoll(mag > 0.1 ? Math.atan2(wx, wz) : p.yaw);
+      if ((inp.consume("attack") || inp.isHeld("attack")) && !p.attacking) this.tryAttack(mag > 0.1 ? [wx / mag, wz / mag] : [fx, fz]);
     }
     if (inp.consume("potion")) this.usePotion();
     if (inp.consume("interact")) this.interact();
@@ -324,21 +409,37 @@ export class Game {
 
   private physics(dt: number) {
     const p = this.player;
+    // Horizontal move with obstacle sliding.
+    const tryMove = (nx: number, nz: number) => {
+      collide(nx, nz, p.radius, tmp);
+      const g = heightAt(tmp.x, tmp.z);
+      if (g - p.y > 0.85 && p.vy <= 0.5) return false;
+      if (g < -1.4 && p.onGround) return false;
+      p.x = tmp.x;
+      p.z = tmp.z;
+      return true;
+    };
+    const nx = p.x + p.vx * dt;
+    const nz = p.z + p.vz * dt;
+    if (!tryMove(nx, nz)) {
+      if (!tryMove(nx, p.z)) tryMove(p.x, nz);
+    }
+    // Vertical
     p.vy -= GRAVITY * dt;
     p.y += p.vy * dt;
-    if (p.y <= 0) {
-      if (!p.onGround && p.vy < -500) this.burst(p.x, 2, "#e8f3d8", 5, 100, "circle");
-      p.y = 0;
+    const ground = heightAt(p.x, p.z);
+    if (p.y <= ground + (p.onGround ? 0.5 : 0) && p.vy <= 0) {
+      if (!p.onGround && p.vy < -9) this.burst(p.x, ground + 0.1, p.z, "#e8f3d8", 5, 2.5, "circle");
+      p.y = ground;
       p.vy = 0;
       p.onGround = true;
     } else p.onGround = false;
-    p.x = clamp(p.x + p.vx * dt, 40, WORLD_END - 40);
   }
 
-  private tryRoll(move: number) {
+  private tryRoll(dir: number) {
     const p = this.player;
     if (p.rollCd > 0 || p.stamina < p.rollCost) return;
-    if (move !== 0) p.facing = sign(move) as 1 | -1;
+    p.yaw = dir;
     p.stamina -= p.rollCost;
     p.staminaDelay = 0.6;
     p.rollT = Player.ROLL_TIME;
@@ -347,17 +448,43 @@ export class Game {
     p.attackT = -1;
   }
 
-  private tryAttack() {
+  /** Nearest living monster in front of the given direction, used as aim assist. */
+  private aimTarget(dir: [number, number], maxDist: number): Monster | null {
+    const p = this.player;
+    let best: Monster | null = null;
+    let bestScore = Infinity;
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      const dx = m.x - p.x;
+      const dz = m.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d - m.radius > maxDist) continue;
+      const dot = d < 0.001 ? 1 : (dx * dir[0] + dz * dir[1]) / d;
+      if (dot < 0.3) continue;
+      const score = d * (2 - dot);
+      if (score < bestScore) {
+        bestScore = score;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  private tryAttack(dir: [number, number]) {
     const p = this.player;
     const a = p.cls.attack;
     if (p.attackCd > 0) return;
     if (p.stamina < a.staminaCost || p.mana < a.manaCost) {
-      if (a.manaCost && p.mana < a.manaCost) this.floatText(p.x, p.y + 140, "SEM MANA", "#8fd0ff", 16);
+      if (a.manaCost && p.mana < a.manaCost) this.floatText(p.x, p.y + 2.4, p.z, "SEM MANA", "#8fd0ff", 16);
       return;
     }
     p.stamina -= a.staminaCost;
     p.mana -= a.manaCost;
     if (a.staminaCost) p.staminaDelay = 0.5;
+    const reach = a.range * RNG + 2.5;
+    const target = this.aimTarget(dir, a.kind === "melee" ? reach : a.range * RNG + 6);
+    if (target) p.yaw = Math.atan2(target.x - p.x, target.z - p.z);
+    else p.yaw = Math.atan2(dir[0], dir[1]);
     p.attackT = 0;
     p.attackHit = false;
     p.combo++;
@@ -376,78 +503,110 @@ export class Game {
   private performAttack() {
     const p = this.player;
     const a = p.cls.attack;
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
     if (a.kind === "melee") {
-      const box = { x: p.x + p.facing * (a.range / 2 - 6), y: p.y - 10, w: a.range + 24, h: 160 };
+      const reach = a.range * RNG + 1.1;
       let hits = 0;
       for (const m of this.monsters) {
-        if (m.dead || !overlaps(box, m)) continue;
+        if (m.dead) continue;
+        const dx = m.x - p.x;
+        const dz = m.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d - m.radius > reach) continue;
+        const dot = d < 0.001 ? 1 : (dx * fx + dz * fz) / d;
+        if (dot < 0.25 && d > m.radius + 0.6) continue;
+        if (m.y > p.y + p.height + 0.3 || m.y + m.height < p.y - 0.4) continue;
         const { amount, crit } = this.rollDamage();
-        this.damageMonster(m, amount, crit, p.facing, a.knockback);
+        this.damageMonster(m, amount, crit, fx, fz, a.knockback);
         hits++;
       }
-      const sx = p.x + p.facing * a.range * 0.6;
-      this.burst(sx, p.y + 70, hits ? "#ffffff" : "#e8f0ff", hits ? 8 : 3, hits ? 260 : 120, "spark");
+      this.burst(p.x + fx * reach * 0.8, p.y + 1.2, p.z + fz * reach * 0.8, hits ? "#ffffff" : "#e8f0ff", hits ? 8 : 3, hits ? 6 : 3, "spark");
       if (hits) this.shake(p.cls.id === "guerreiro" ? 5 : 3);
     } else if (a.projectile) {
       const spec = a.projectile;
       const { amount, crit } = this.rollDamage();
+      const speed = spec.speed / 22;
+      const grav = spec.gravity / 40;
+      const sx = p.x + fx * 0.9;
+      const sz = p.z + fz * 0.9;
+      const sy = p.y + 1.35;
+      const aim = this.aimTarget([fx, fz], a.range * RNG + 6);
+      let vx = fx * speed;
+      let vz = fz * speed;
+      let vy = grav ? 1.2 : 0;
+      if (aim) {
+        const tx = aim.x - sx;
+        const tz = aim.z - sz;
+        const ty = aim.y + aim.height * 0.55 - sy;
+        const flat = Math.hypot(tx, tz) || 1;
+        const T = flat / speed;
+        vx = (tx / flat) * speed;
+        vz = (tz / flat) * speed;
+        vy = ty / T + 0.5 * grav * T;
+      }
       this.projectiles.push({
         id: uid("p"),
         owner: "player",
         kind: spec.kind,
-        x: p.x + p.facing * 40,
-        y: p.y + 62,
-        vx: p.facing * spec.speed,
-        vy: spec.gravity ? 90 : 0,
-        radius: spec.radius,
+        x: sx,
+        y: sy,
+        z: sz,
+        vx,
+        vy,
+        vz,
+        radius: spec.kind === "orb" ? 0.4 : 0.28,
         color: spec.color,
         damage: amount,
         crit,
         pierce: spec.pierce,
-        gravity: spec.gravity,
-        life: a.range / spec.speed + 0.25,
+        gravity: grav,
+        life: (a.range * RNG + 6) / speed + 0.25,
         knockback: a.knockback,
         hit: new Set(),
       });
-      if (spec.kind === "orb") this.burst(p.x + p.facing * 50, p.y + 64, spec.color, 6, 140, "spark");
+      if (spec.kind === "orb") this.burst(sx, sy, sz, spec.color, 6, 3, "spark");
     }
   }
 
-  damageMonster(m: Monster, amount: number, crit: boolean, dir: number, knockback: number) {
+  damageMonster(m: Monster, amount: number, crit: boolean, dirX: number, dirZ: number, knockback: number) {
     if (m.dead) return;
     m.hp -= amount;
     m.hitFlash = 0.14;
     m.aggro = true;
     const resist = m.def.knockbackResist;
-    m.vx = dir * knockback * (1 - resist);
+    const kb = (knockback / 34) * (1 - resist);
+    m.vx = dirX * kb;
+    m.vz = dirZ * kb;
     if (!m.def.flying && resist < 0.8) {
-      m.vy = Math.max(m.vy, 160 * (1 - resist));
+      m.vy = Math.max(m.vy, 4.2 * (1 - resist));
       m.hurtT = 0.18;
       if (m.state === "windup") m.state = "chase";
     }
     m.squash = 0.25;
     this.floatText(
-      m.x + rand(-14, 14),
-      m.y + m.h + 18,
+      m.x + rand(-0.4, 0.4),
+      m.y + m.height + 0.5,
+      m.z + rand(-0.4, 0.4),
       crit ? `CRÍTICO ${amount}!` : `DANO ${amount}`,
       crit ? "#ffd23f" : "#ffffff",
       crit ? 26 : 18,
     );
     const color = m.def.kind.includes("lime") || m.def.kind === "slime" ? "#7fd4ff" : "#ffe0a0";
-    this.burst(m.x, m.y + m.h * 0.5, color, crit ? 14 : 7, crit ? 320 : 200, "circle");
+    this.burst(m.x, m.y + m.height * 0.5, m.z, color, crit ? 14 : 7, crit ? 7 : 5, "circle");
     if (m.hp <= 0) this.killMonster(m);
   }
 
   private killMonster(m: Monster) {
     m.dead = true;
     m.hp = 0;
-    m.deathT = 0.5;
+    m.deathT = 0.6;
     const p = this.player;
     const def = m.def;
     const levelDiff = clamp(1 + (m.level - p.level) * 0.08, 0.3, 1.6);
     const xp = Math.round(def.xp * (1 + (m.level - def.levels[0]) * 0.25) * levelDiff * (m.minion ? 0.3 : 1));
-    this.floatText(m.x, m.y + m.h + 46, `+${xp} XP`, "#c9a6ff", 17);
-    this.burst(m.x, m.y + m.h * 0.4, def.kind === "slime" || def.kind === "reiSlime" ? "#8fdcff" : "#f2f2f2", 18, 300, "circle");
+    this.floatText(m.x, m.y + m.height + 1.1, m.z, `+${xp} XP`, "#c9a6ff", 17);
+    this.burst(m.x, m.y + m.height * 0.4, m.z, def.kind === "slime" || def.kind === "reiSlime" ? "#8fdcff" : "#f2f2f2", 18, 7, "circle");
     this.grantXp(xp);
     this.quests.onKill(def.kind);
 
@@ -456,9 +615,9 @@ export class Game {
       coinMult: (def.coinMult ?? 1) * (m.minion ? 0.3 : 1),
       preferred: p.cls.appearance.weapon,
     });
-    this.dropLoot(m.x, m.y + 20, "coins", drops.coins);
-    if (drops.potion) this.dropLoot(m.x, m.y + 20, "potion", 1);
-    if (drops.item) this.dropItem(m.x, m.y + 30, drops.item);
+    this.dropLoot(m.x, m.y + 0.6, m.z, "coins", drops.coins);
+    if (drops.potion) this.dropLoot(m.x, m.y + 0.6, m.z, "potion", 1);
+    if (drops.item) this.dropItem(m.x, m.y + 0.8, m.z, drops.item);
 
     if (def.kind === "goblin" && this.quests.needsQuestDrop("adaga_incomum")) {
       const kills = this.quests.killProgress("goblin");
@@ -466,7 +625,7 @@ export class Game {
         const dagger = makeWeapon("daggers", "incomum", 6, "Adaga Incomum");
         dagger.questTag = "adaga_incomum";
         this.quests.questDrops.add("adaga_incomum");
-        this.dropItem(m.x, m.y + 30, dagger);
+        this.dropItem(m.x, m.y + 0.8, m.z, dagger);
         this.toast("Um goblin deixou cair uma Adaga Incomum!", RARITY_INFO.incomum.color);
       }
     }
@@ -475,7 +634,7 @@ export class Game {
       this.bossCooldown.set(def.kind, this.time + 90);
       this.shake(18);
       this.toast(`${def.name} derrotado!`, "#ffd76a");
-      this.monsters.forEach((o) => o.minion && !o.dead && this.damageMonster(o, 9999, false, 1, 0));
+      this.monsters.forEach((o) => o.minion && !o.dead && this.damageMonster(o, 9999, false, 0, 0, 0));
       this.save();
     }
   }
@@ -485,32 +644,38 @@ export class Game {
     if (gained) {
       this.levelUpT = 2.6;
       this.events.emit("levelUp", this.player.level);
-      this.burst(this.player.x, 60, "#ffd76a", 36, 360, "spark");
-      this.burst(this.player.x, 10, "#ffe9a8", 1, 0, "ring");
-      this.toast(`NÍVEL ${this.player.level}! +${gained * 5} pontos de atributo`, "#ffd76a");
+      const p = this.player;
+      this.burst(p.x, p.y + 1, p.z, "#ffd76a", 36, 7, "spark");
+      this.burst(p.x, p.y + 0.1, p.z, "#ffe9a8", 1, 0, "ring");
+      this.toast(`NÍVEL ${p.level}! +${gained * 5} pontos de atributo`, "#ffd76a");
       this.save();
     }
   }
 
   /** Returns true if damage was applied. */
-  damagePlayer(amount: number, sourceX: number, opts: { slow?: boolean } = {}): boolean {
+  damagePlayer(amount: number, sx: number, sz: number, opts: { slow?: boolean } = {}): boolean {
     const p = this.player;
     if (p.dead || p.invulnT > 0 || p.rolling || this.mode !== "playing") return false;
     const dmg = Math.max(1, Math.round(amount * (1 - p.stats.defense) * (p.cls.perks.damageTaken ?? 1) * rand(0.9, 1.1)));
     p.hp -= dmg;
     p.hurtT = 0.35;
     p.invulnT = 0.55;
-    const dir = sign(p.x - sourceX);
-    p.vx = dir * 340;
-    p.vy = Math.max(p.vy, 220);
+    const dx = p.x - sx;
+    const dz = p.z - sz;
+    const d = Math.hypot(dx, dz) || 1;
+    p.vx = (dx / d) * 8;
+    p.vz = (dz / d) * 8;
+    p.vy = Math.max(p.vy, 4.5);
+    p.onGround = false;
+    this.knockT = 0.18;
     p.attackT = -1;
-    this.floatText(p.x, p.y + p.h + 20, `-${dmg}`, "#ff5a5a", 22);
-    this.burst(p.x, p.y + 70, "#ff8a8a", 10, 220, "circle");
+    this.floatText(p.x, p.y + p.height + 0.5, p.z, `-${dmg}`, "#ff5a5a", 22);
+    this.burst(p.x, p.y + 1.2, p.z, "#ff8a8a", 10, 5, "circle");
     this.shake(6);
     if (opts.slow) {
       p.slowT = 2.4;
       this.gooT = 2.2;
-      this.burst(p.x, p.y + 50, "#7fd4ff", 14, 160, "circle");
+      this.burst(p.x, p.y + 0.9, p.z, "#7fd4ff", 14, 4, "circle");
     }
     if (p.hp <= 0) {
       p.hp = 0;
@@ -522,22 +687,28 @@ export class Game {
     return true;
   }
 
+  private respawnPoint() {
+    const wps = getWaypoints();
+    return wps.find((w) => w.id === this.respawnAt) ?? wps[0];
+  }
+
   respawn() {
     const p = this.player;
     const lost = Math.floor(this.inventory.coins * 0.1);
     this.inventory.coins -= lost;
     p.dead = false;
-    p.x = this.respawnAt;
-    p.y = 0;
-    p.vx = 0;
-    p.vy = 0;
+    const wp = this.respawnPoint();
+    p.x = wp.x;
+    p.z = wp.z + (wp.id === "vila" ? 9 : 5);
+    p.y = heightAt(p.x, p.z);
+    p.vx = p.vy = p.vz = 0;
     p.hp = p.stats.maxHp;
     p.stamina = p.stats.maxStamina;
     p.mana = p.stats.maxMana;
     p.slowT = 0;
     p.invulnT = 2;
-    this.camX = p.x;
-    this.monsters = this.monsters.filter((m) => Math.abs(m.x - p.x) > 1200);
+    this.camYaw = Math.atan2(-p.x, -p.z);
+    this.monsters = this.monsters.filter((m) => m.def.boss || Math.hypot(m.x - p.x, m.z - p.z) > 60);
     if (lost) this.toast(`Você perdeu ${formatMoney(lost)}`, "#ff8a8a");
     this.save();
     this.notify();
@@ -552,8 +723,8 @@ export class Game {
     p.hp = Math.min(p.stats.maxHp, p.hp + heal);
     p.slowT = 0;
     this.gooT = 0;
-    this.floatText(p.x, p.y + p.h + 20, `+${heal}`, "#6dff8e", 22);
-    this.burst(p.x, p.y + 60, "#6dff8e", 18, 160, "spark");
+    this.floatText(p.x, p.y + p.height + 0.5, p.z, `+${heal}`, "#6dff8e", 22);
+    this.burst(p.x, p.y + 1, p.z, "#6dff8e", 18, 4, "spark");
   }
 
   // ---------------------------------------------------------------- spawning
@@ -561,40 +732,43 @@ export class Game {
   private updateSpawns(dt: number) {
     const p = this.player;
     this.spawnT -= dt;
-    this.monsters = this.monsters.filter((m) => m.def.boss || Math.abs(m.x - p.x) < 2400);
+    this.monsters = this.monsters.filter((m) => m.def.boss || Math.hypot(m.x - p.x, m.z - p.z) < 130);
     if (this.spawnT > 0) return;
-    this.spawnT = rand(0.6, 1.2);
+    this.spawnT = rand(0.5, 1.1);
     if (p.dead) return;
 
-    const halfView = this.view.w / this.view.scale / 2;
-    const near = this.monsters.filter((m) => !m.def.boss && !m.dead && Math.abs(m.x - p.x) < 1500).length;
-    const biome = biomeAt(p.x);
-    const maxNear = biome.id === "planicies" ? 7 : biome.id === "montanhas" ? 6 : 8;
+    const here = biomeAt(p.x, p.z);
+    const maxNear = BIOMES[here === "vila" ? "planicies" : here].maxNear;
+    const near = this.monsters.filter((m) => !m.def.boss && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 90).length;
     if (near >= maxNear) return;
 
-    const side = Math.random() < 0.7 ? p.facing : -p.facing;
-    const x = p.x + side * (halfView + rand(80, 420));
-    if (x < 650 || x > WORLD_END - 100 || isSafe(x) || Math.abs(x - SAFE_ZONE.start) < 150 || Math.abs(x - SAFE_ZONE.end) < 150)
-      return;
-    const b = biomeAt(x);
-    const table = b.spawns.map((s) => ({ value: s.kind, weight: s.weight * (this.quests.wantsTarget(s.kind) ? 3 : 1) }));
+    const ang = Math.random() < 0.65 ? this.camYaw + rand(-1.3, 1.3) : rand(0, Math.PI * 2);
+    const dist = rand(34, 60);
+    const x = p.x + Math.sin(ang) * dist;
+    const z = p.z + Math.cos(ang) * dist;
+    if (Math.hypot(x, z) < SAFE_R + 16) return;
+    const h = heightAt(x, z);
+    if (h < 0.5 || slopeAt(x, z, h) > 0.8) return;
+    const biome = BIOMES[biomeAt(x, z)];
+    if (!biome.spawns.length) return;
+    const table = biome.spawns.map((s) => ({ value: s.kind, weight: s.weight * (this.quests.wantsTarget(s.kind) ? 3 : 1) }));
     const kind = pickWeighted(table);
     const def = MONSTERS[kind];
-    const level = clamp(biomeLevelAt(x) + randInt(-1, 1), def.levels[0], def.levels[1]);
+    const level = clamp(levelAtDistance(Math.hypot(x, z)) + randInt(-1, 1), def.levels[0], def.levels[1]);
     const count = kind === "slime" && chance(0.35) ? 2 : 1;
     for (let i = 0; i < count; i++) {
-      const m = createMonster(kind, x + i * 70 * side, level);
-      m.facing = -side as 1 | -1;
+      const m = createMonster(kind, x + i * 2.2, z + i * 0.8, level);
+      m.yaw = Math.atan2(p.x - m.x, p.z - m.z) + rand(-0.8, 0.8);
       this.monsters.push(m);
     }
   }
 
-  private updateBosses(_dt: number) {
+  private updateBosses() {
     const p = this.player;
-    for (const lair of BOSS_LAIRS) {
+    for (const lair of getLairs()) {
       const existing = this.monsters.find((m) => m.def.kind === lair.kind);
       if (existing) {
-        if (Math.abs(existing.x - p.x) > 1700 || p.dead) {
+        if (Math.hypot(existing.x - p.x, existing.z - p.z) > 240 || p.dead) {
           this.monsters = this.monsters.filter((m) => m !== existing && !m.minion);
         }
         continue;
@@ -602,11 +776,16 @@ export class Game {
       const unlocked = this.quests.wantsTarget(lair.kind) || this.bossesDefeated.has(lair.kind);
       if (!unlocked || p.dead) continue;
       if ((this.bossCooldown.get(lair.kind) ?? 0) > this.time) continue;
-      if (Math.abs(p.x - lair.x) > 750) continue;
+      if (Math.hypot(p.x - lair.x, p.z - lair.z) > 110) continue;
       const def = MONSTERS[lair.kind];
-      const boss = createMonster(lair.kind, lair.x + (p.x < lair.x ? 200 : -200), def.levels[0], def.flying ? 500 : 520);
+      const toP = Math.atan2(p.x - lair.x, p.z - lair.z);
+      const bx = lair.x + Math.sin(toP) * 14;
+      const bz = lair.z + Math.cos(toP) * 14;
+      const boss = createMonster(lair.kind, bx, bz, def.levels[0], def.flying ? 8 : 0);
       boss.aggro = true;
-      boss.facing = p.x < boss.x ? -1 : 1;
+      boss.yaw = toP + Math.PI;
+      boss.homeX = lair.x;
+      boss.homeZ = lair.z;
       boss.stateT = 1;
       this.monsters.push(boss);
       this.shake(12);
@@ -614,14 +793,14 @@ export class Game {
     }
   }
 
-  spawnEnemyProjectile(o: { x: number; y: number; vx: number; vy: number; gravity: number; damage: number; radius: number; color: string }) {
+  spawnEnemyProjectile(o: { x: number; y: number; z: number; vx: number; vy: number; vz: number; gravity: number; damage: number; radius: number; color: string }) {
     this.projectiles.push({
       id: uid("p"),
       owner: "enemy",
       kind: "fire",
       crit: false,
       pierce: 0,
-      life: 3,
+      life: 4,
       knockback: 0,
       hit: new Set(),
       ...o,
@@ -635,31 +814,40 @@ export class Game {
       pr.vy -= pr.gravity * dt;
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
-      if (pr.kind === "orb" && Math.random() < 0.7) this.burst(pr.x, pr.y, pr.color, 1, 40, "circle");
-      if (pr.kind === "fire" && Math.random() < 0.8) this.burst(pr.x, pr.y, "#ffb347", 1, 50, "circle");
-      if (pr.y <= 0) {
+      pr.z += pr.vz * dt;
+      if (pr.kind === "orb" && Math.random() < 0.7) this.burst(pr.x, pr.y, pr.z, pr.color, 1, 1.5, "circle");
+      if (pr.kind === "fire" && Math.random() < 0.8) this.burst(pr.x, pr.y, pr.z, "#ffb347", 1, 1.5, "circle");
+      const ground = heightAt(pr.x, pr.z);
+      if (pr.y <= ground) {
         pr.life = 0;
-        this.burst(pr.x, 4, pr.kind === "fire" ? "#ff7a2f" : pr.color, 8, 160, "circle");
-        if (pr.kind === "fire" && Math.abs(pr.x - p.x) < 60 && p.y < 40) this.damagePlayer(pr.damage, pr.x);
+        this.burst(pr.x, ground + 0.1, pr.z, pr.kind === "fire" ? "#ff7a2f" : pr.color, 8, 5, "circle");
+        if (pr.kind === "fire") {
+          this.burst(pr.x, ground + 0.1, pr.z, "#ffb347", 1, 0, "ring");
+          if (Math.hypot(pr.x - p.x, pr.z - p.z) < 2.6 && p.y < ground + 1.4) this.damagePlayer(pr.damage, pr.x, pr.z);
+        }
         continue;
       }
-      const reach = pr.owner === "player" ? 34 : 0;
-      const box = { x: pr.x, y: pr.y - pr.radius - reach, w: pr.radius * 2, h: pr.radius * 2 + reach };
       if (pr.owner === "player") {
         for (const m of this.monsters) {
-          if (m.dead || pr.hit.has(m.id) || !overlaps(box, m)) continue;
+          if (m.dead || pr.hit.has(m.id)) continue;
+          const d = Math.hypot(m.x - pr.x, m.z - pr.z);
+          if (d > m.radius + pr.radius + 0.25 || pr.y < m.y - 0.3 || pr.y > m.y + m.height + 0.3) continue;
           pr.hit.add(m.id);
-          this.damageMonster(m, pr.damage, pr.crit, sign(pr.vx), pr.knockback);
+          const sp = Math.hypot(pr.vx, pr.vz) || 1;
+          this.damageMonster(m, pr.damage, pr.crit, pr.vx / sp, pr.vz / sp, pr.knockback);
           if (pr.hit.size > pr.pierce) {
             pr.life = 0;
             break;
           }
         }
-      } else if (overlaps(box, p)) {
-        if (this.damagePlayer(pr.damage, pr.x)) {
-          pr.life = 0;
-          this.burst(pr.x, pr.y, "#ff7a2f", 10, 200, "spark");
-        }
+      } else if (
+        Math.hypot(p.x - pr.x, p.z - pr.z) < p.radius + pr.radius &&
+        pr.y > p.y - 0.2 &&
+        pr.y < p.y + p.height + 0.2 &&
+        this.damagePlayer(pr.damage, pr.x, pr.z)
+      ) {
+        pr.life = 0;
+        this.burst(pr.x, pr.y, pr.z, "#ff7a2f", 10, 5, "spark");
       }
     }
     this.projectiles = this.projectiles.filter((pr) => pr.life > 0);
@@ -667,19 +855,33 @@ export class Game {
 
   // ---------------------------------------------------------------- loot
 
-  private dropLoot(x: number, y: number, kind: "coins" | "potion", amount: number) {
+  private dropLoot(x: number, y: number, z: number, kind: "coins" | "potion", amount: number) {
     if (amount <= 0) return;
-    this.loot.push({ id: uid("l"), kind, x, y, vx: rand(-140, 140), vy: rand(320, 480), amount, t: 0, needsInteract: false });
+    this.loot.push({
+      id: uid("l"),
+      kind,
+      x,
+      y,
+      z,
+      vx: rand(-3, 3),
+      vz: rand(-3, 3),
+      vy: rand(6, 9),
+      amount,
+      t: 0,
+      needsInteract: false,
+    });
   }
 
-  dropItem(x: number, y: number, item: Item, chest = false) {
+  dropItem(x: number, y: number, z: number, item: Item, chest = false) {
     this.loot.push({
       id: uid("l"),
       kind: "item",
       x,
       y,
-      vx: rand(-90, 90),
-      vy: rand(420, 560),
+      z,
+      vx: rand(-2, 2),
+      vz: rand(-2, 2),
+      vy: rand(7, 10),
       amount: 1,
       item,
       t: 0,
@@ -695,16 +897,22 @@ export class Game {
       l.vy -= GRAVITY * dt;
       l.y += l.vy * dt;
       l.x += l.vx * dt;
-      if (l.y <= 0) {
-        l.y = 0;
-        l.vy = Math.abs(l.vy) > 160 ? -l.vy * 0.35 : 0;
+      l.z += l.vz * dt;
+      const ground = heightAt(l.x, l.z) + 0.25;
+      if (l.y <= ground) {
+        l.y = ground;
+        l.vy = Math.abs(l.vy) > 3 ? -l.vy * 0.35 : 0;
         l.vx *= 0.6;
+        l.vz *= 0.6;
       }
       if (p.dead || l.needsInteract || l.t < 0.45) continue;
-      const d = Math.abs(l.x - p.x);
-      if (d < p.stats.pickupRadius && l.y < 100) {
-        l.x += (p.x - l.x) * damp(10, dt);
-        if (d < 26) this.pickup(l);
+      const d = Math.hypot(l.x - p.x, l.z - p.z);
+      const radius = p.stats.pickupRadius / 22;
+      if (d < radius && Math.abs(l.y - p.y) < 3) {
+        const k = damp(10, dt);
+        l.x += (p.x - l.x) * k;
+        l.z += (p.z - l.z) * k;
+        if (d < 0.9) this.pickup(l);
       }
     }
     this.loot = this.loot.filter((l) => l.amount > 0 && (l.item || l.t < 60));
@@ -716,7 +924,7 @@ export class Game {
     if (l.kind === "coins") {
       const amount = Math.round(l.amount * (1 + p.stats.luck * 0.01));
       this.inventory.coins += amount;
-      this.floatText(p.x, p.y + p.h + 30, `+${formatMoney(amount)}`, "#ffd23f", 16);
+      this.floatText(p.x, p.y + p.height + 0.9, p.z, `+${formatMoney(amount)}`, "#ffd23f", 16);
     } else if (l.kind === "potion") {
       this.inventory.potions += l.amount;
       this.toast("+1 Poção de Vida", "#ff7a9a");
@@ -729,7 +937,7 @@ export class Game {
       }
       const info = RARITY_INFO[l.item.rarity];
       this.toast(`+ ${l.item.name} (${info.label})`, info.color);
-      this.burst(l.x, 20, info.color, 16, 220, "spark");
+      this.burst(l.x, l.y, l.z, info.color, 16, 5, "spark");
       if (l.item.questTag) this.quests.onCollect(l.item.questTag);
       if (l.chest) p.happyT = 1.2;
     }
@@ -745,16 +953,16 @@ export class Game {
     let bestD = Infinity;
     for (const l of this.loot) {
       if (!l.needsInteract || l.amount <= 0 || !l.item) continue;
-      const d = Math.abs(l.x - p.x);
-      if (d < 95 && d < bestD) {
+      const d = Math.hypot(l.x - p.x, l.z - p.z);
+      if (d < 3.4 && d < bestD) {
         bestD = d;
         best = { kind: "loot", label: l.chest ? "Abrir baú" : "Pegar", targetId: l.id };
       }
     }
     if (best) return best;
     for (const n of this.npcs) {
-      const d = Math.abs(n.x - p.x);
-      if (d < 120 && d < bestD) {
+      const d = Math.hypot(n.x - p.x, n.z - p.z);
+      if (d < 4.2 && d < bestD) {
         bestD = d;
         best = { kind: n.role === "merchant" ? "merchant" : "npc", label: n.role === "merchant" ? "Loja" : "Falar", targetId: n.id };
       }
@@ -768,13 +976,13 @@ export class Game {
     if (it.kind === "loot") {
       const l = this.loot.find((o) => o.id === it.targetId);
       if (!l) return;
-      if (l.chest) this.burst(l.x, 20, RARITY_INFO[l.item!.rarity].color, 30, 300, "spark");
+      if (l.chest) this.burst(l.x, l.y, l.z, RARITY_INFO[l.item!.rarity].color, 30, 7, "spark");
       l.needsInteract = false;
       this.pickup(l);
     } else {
       const npc = this.npcs.find((n) => n.id === it.targetId);
       if (npc) {
-        npc.facing = this.player.x < npc.x ? -1 : 1;
+        npc.yaw = Math.atan2(this.player.x - npc.x, this.player.z - npc.z);
         if (npc.role === "merchant") this.restockShop();
         this.events.emit("openNpc", npc.id);
       }
@@ -852,10 +1060,10 @@ export class Game {
     if (r.attrPoints) p.attrPoints += r.attrPoints;
     if (r.item) {
       const item = makeRandomEquipment(rollRarity(r.item.level + 10, p.stats.luck, r.item.minRarity), r.item.level, p.cls.appearance.weapon);
-      this.dropItem(p.x + p.facing * 90, 120, item, true);
+      this.dropItem(p.x + Math.sin(p.yaw) * 2.2, p.y + 2, p.z + Math.cos(p.yaw) * 2.2, item, true);
     }
-    this.floatText(p.x, p.y + p.h + 40, `+${formatMoney(r.coins)}`, "#ffd23f", 20);
-    this.burst(p.x, 80, "#ffd76a", 30, 300, "spark");
+    this.floatText(p.x, p.y + p.height + 1, p.z, `+${formatMoney(r.coins)}`, "#ffd23f", 20);
+    this.burst(p.x, p.y + 1.5, p.z, "#ffd76a", 30, 7, "spark");
     p.happyT = 2;
     this.grantXp(r.xp);
     this.save();
@@ -869,13 +1077,16 @@ export class Game {
   }
 
   travel(waypointId: string) {
-    const wp = WAYPOINTS.find((w) => w.id === waypointId);
+    const wp = getWaypoints().find((w) => w.id === waypointId);
     if (!wp || !this.discovered.has(wp.id) || this.player.dead) return;
-    this.player.x = wp.x;
-    this.player.vx = 0;
-    this.camX = wp.x;
+    const p = this.player;
+    p.x = wp.x;
+    p.z = wp.z + (wp.id === "vila" ? 9 : wp.id === "acampamento" ? 5 : 4);
+    p.y = heightAt(p.x, p.z);
+    p.vx = p.vy = p.vz = 0;
+    this.camYaw = Math.atan2(wp.x - p.x, wp.z - p.z) + Math.PI;
     this.monsters = this.monsters.filter((m) => m.def.boss);
-    this.burst(wp.x, 60, "#9fd8ff", 30, 300, "spark");
+    this.burst(p.x, p.y + 1, p.z, "#9fd8ff", 30, 7, "spark");
     this.notify();
   }
 
@@ -883,16 +1094,29 @@ export class Game {
 
   private updateWorldState(dt: number) {
     const p = this.player;
-    for (const wp of WAYPOINTS) {
-      if (!this.discovered.has(wp.id) && Math.abs(p.x - wp.x) < 200) {
+    for (const wp of getWaypoints()) {
+      if (!this.discovered.has(wp.id) && Math.hypot(p.x - wp.x, p.z - wp.z) < 22) {
         this.discovered.add(wp.id);
         this.toast(`Local descoberto: ${wp.name}`, "#9fd8ff");
       }
     }
-    let best = WAYPOINTS[0];
-    for (const wp of WAYPOINTS) if (this.discovered.has(wp.id) && wp.x <= p.x + 50) best = wp;
-    this.respawnAt = best.x;
-    for (const n of this.npcs) if (Math.abs(n.x - p.x) < 240) n.facing = p.x < n.x ? -1 : 1;
+    if (!p.dead) {
+      let best = "acampamento";
+      let bd = Infinity;
+      for (const wp of getWaypoints()) {
+        if (!this.discovered.has(wp.id)) continue;
+        const d = Math.hypot(p.x - wp.x, p.z - wp.z);
+        if (d < bd) {
+          bd = d;
+          best = wp.id;
+        }
+      }
+      this.respawnAt = best;
+    }
+    for (const n of this.npcs) {
+      const d = Math.hypot(p.x - n.x, p.z - n.z);
+      if (d < 9) n.yaw += angleDelta(n.yaw, Math.atan2(p.x - n.x, p.z - n.z)) * Math.min(1, 5 * dt);
+    }
     this.interaction = this.findInteraction();
     this.saveT += dt;
     if (this.saveT > 12) {
@@ -901,33 +1125,37 @@ export class Game {
     }
   }
 
-  floatText(x: number, y: number, text: string, color: string, size: number) {
-    this.floats.push({ x, y, text, color, size, life: 1.1, max: 1.1, vy: 70 });
+  floatText(x: number, y: number, z: number, text: string, color: string, size: number) {
+    this.floats.push({ id: uid("f"), x, y, z, text, color, size, life: 1.1, max: 1.1, vy: 1.6 });
+    if (this.floats.length > 40) this.floats.shift();
   }
 
-  burst(x: number, y: number, color: string, count: number, speed: number, shape: Particle["shape"]) {
+  burst(x: number, y: number, z: number, color: string, count: number, speed: number, shape: Particle["shape"]) {
     if (shape === "ring") {
-      this.particles.push({ x, y, vx: 0, vy: 0, life: 0.5, max: 0.5, color, size: 20, gravity: 0, shape });
+      this.particles.push({ x, y, z, vx: 0, vy: 0, vz: 0, life: 0.5, max: 0.5, color, size: 1, gravity: 0, shape });
       return;
     }
     for (let i = 0; i < count; i++) {
       const a = rand(0, Math.PI * 2);
+      const e = rand(0.1, 1);
       const s = rand(0.3, 1) * speed;
       const life = rand(0.35, 0.8);
       this.particles.push({
         x,
         y,
+        z,
         vx: Math.cos(a) * s,
-        vy: Math.abs(Math.sin(a)) * s * (shape === "spark" ? 1 : 0.8),
+        vz: Math.sin(a) * s,
+        vy: e * s * (shape === "spark" ? 1 : 0.8),
         life,
         max: life,
         color,
-        size: shape === "spark" ? rand(2, 4) : rand(3, 7),
-        gravity: shape === "spark" ? 200 : 700,
+        size: shape === "spark" ? rand(0.05, 0.1) : rand(0.08, 0.17),
+        gravity: shape === "spark" ? 5 : 16,
         shape,
       });
     }
-    if (this.particles.length > 600) this.particles.splice(0, this.particles.length - 600);
+    if (this.particles.length > 400) this.particles.splice(0, this.particles.length - 400);
   }
 
   shake(amount: number) {
@@ -940,10 +1168,15 @@ export class Game {
       pt.vy -= pt.gravity * dt;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
-      if (pt.y < 0 && pt.shape !== "ring") {
-        pt.y = 0;
-        pt.vy *= -0.3;
-        pt.vx *= 0.7;
+      pt.z += pt.vz * dt;
+      if (pt.shape !== "ring") {
+        const g = heightAt(pt.x, pt.z);
+        if (pt.y < g) {
+          pt.y = g;
+          pt.vy *= -0.3;
+          pt.vx *= 0.7;
+          pt.vz *= 0.7;
+        }
       }
     }
     this.particles = this.particles.filter((pt) => pt.life > 0);
@@ -955,19 +1188,17 @@ export class Game {
     this.floats = this.floats.filter((f) => f.life > 0);
   }
 
-  private updateCamera(dt: number) {
-    const p = this.player;
-    const halfView = this.view.w / this.view.scale / 2;
-    const lead = this.mode === "playing" ? p.facing * Math.min(140, halfView * 0.3) : 0;
-    const target = clamp(p.x + lead, halfView, WORLD_END - halfView);
-    this.camX += (target - this.camX) * damp(4.5, dt);
-    this.camY += (Math.max(0, p.y - 120) * 0.5 - this.camY) * damp(4, dt);
-    this.shakeAmt = Math.max(0, this.shakeAmt - dt * 40);
-  }
-
   get boss(): Monster | undefined {
-    return this.monsters.find((m) => m.def.boss && !m.dead && Math.abs(m.x - this.player.x) < 1400);
+    const p = this.player;
+    return this.monsters.find((m) => m.def.boss && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 160);
   }
+}
+
+function angleDelta(a: number, b: number) {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
 }
 
 function starterName(w: string) {
@@ -1016,6 +1247,9 @@ export interface GameSnapshot {
   boss: { name: string; hp: number; maxHp: number; level: number } | null;
   biome: string;
   playerX: number;
+  playerZ: number;
+  heading: number;
+  seed: number;
   discovered: string[];
   bossesDefeated: string[];
   toasts: Toast[];
@@ -1069,8 +1303,11 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
     claims: g.quests.pendingClaims(),
     interaction: g.interaction,
     boss: boss ? { name: boss.def.name, hp: Math.max(0, Math.ceil(boss.hp)), maxHp: boss.maxHp, level: boss.level } : null,
-    biome: biomeAt(p.x).name,
+    biome: BIOMES[biomeAt(p.x, p.z)].name,
     playerX: p.x,
+    playerZ: p.z,
+    heading: g.camYaw,
+    seed: g.seed,
     discovered: [...g.discovered],
     bossesDefeated: [...g.bossesDefeated],
     toasts: [...g.toasts],

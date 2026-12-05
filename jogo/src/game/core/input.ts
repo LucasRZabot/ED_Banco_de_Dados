@@ -7,8 +7,6 @@ const KEY_ACTIONS: Record<string, Action> = {
   ShiftLeft: "roll",
   ShiftRight: "roll",
   Space: "jump",
-  KeyW: "jump",
-  ArrowUp: "jump",
   KeyQ: "potion",
   KeyH: "potion",
   KeyE: "interact",
@@ -31,8 +29,13 @@ const KEY_UI: Record<string, UiShortcut> = {
  * own pointer id, which is what makes simultaneous multi-touch work.
  */
 export class Input {
-  /** Analog horizontal axis from the virtual joystick, -1..1. */
+  /** Virtual joystick axes, -1..1. y is +1 when pushed forward. */
   joystickX = 0;
+  joystickY = 0;
+  /** Camera look deltas (pixels) accumulated by touch drag / mouse, consumed by the game. */
+  lookDX = 0;
+  lookDY = 0;
+  zoom = 0;
   private keys = new Set<string>();
   private held = new Set<Action>();
   private sources = new Map<Action, Set<string>>();
@@ -57,6 +60,10 @@ export class Input {
     return this.held.has(action);
   }
 
+  isKey(code: string) {
+    return this.keys.has(code);
+  }
+
   /** Returns true once per press. */
   consume(action: Action) {
     if (this.queued.has(action)) {
@@ -70,12 +77,31 @@ export class Input {
     this.queued.clear();
   }
 
-  moveX(): number {
-    let k = 0;
-    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) k -= 1;
-    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) k += 1;
-    if (k !== 0) return k;
-    return Math.abs(this.joystickX) < 0.15 ? 0 : this.joystickX;
+  /** Movement intent in camera space: x right, y forward. Keyboard wins over the joystick. */
+  moveVec(): { x: number; y: number } {
+    let kx = 0;
+    let ky = 0;
+    if (this.keys.has("KeyA")) kx -= 1;
+    if (this.keys.has("KeyD")) kx += 1;
+    if (this.keys.has("KeyW")) ky += 1;
+    if (this.keys.has("KeyS")) ky -= 1;
+    if (kx !== 0 || ky !== 0) {
+      const l = Math.hypot(kx, ky);
+      return { x: kx / l, y: ky / l };
+    }
+    const m = Math.hypot(this.joystickX, this.joystickY);
+    if (m < 0.15) return { x: 0, y: 0 };
+    const k = Math.min(1, m);
+    return { x: (this.joystickX / m) * k, y: (this.joystickY / m) * k };
+  }
+
+  /** Consumes accumulated look deltas. */
+  takeLook() {
+    const out = { dx: this.lookDX, dy: this.lookDY, zoom: this.zoom };
+    this.lookDX = 0;
+    this.lookDY = 0;
+    this.zoom = 0;
+    return out;
   }
 
   attach(target: Window): () => void {
@@ -106,6 +132,7 @@ export class Input {
       this.held.clear();
       this.sources.clear();
       this.joystickX = 0;
+      this.joystickY = 0;
     };
     target.addEventListener("keydown", down);
     target.addEventListener("keyup", up);
