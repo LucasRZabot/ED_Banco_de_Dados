@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { WeaponType } from "../classes/types";
 
 THREE.ColorManagement.enabled = false;
@@ -81,6 +82,16 @@ export const G = {
 export class MaterialBag {
   private list: THREE.MeshLambertMaterial[] = [];
   private extra: THREE.Material[] = [];
+  private geos: THREE.BufferGeometry[] = [];
+
+  owns(m: THREE.Material | THREE.Material[]): m is THREE.MeshLambertMaterial {
+    return !Array.isArray(m) && this.list.includes(m as THREE.MeshLambertMaterial);
+  }
+
+  trackGeometry(g: THREE.BufferGeometry) {
+    this.geos.push(g);
+    return g;
+  }
 
   mat(color: string, opts: THREE.MeshLambertMaterialParameters = {}) {
     const m = new THREE.MeshLambertMaterial({ color, flatShading: true, ...opts });
@@ -106,7 +117,55 @@ export class MaterialBag {
   dispose() {
     this.list.forEach((m) => m.dispose());
     this.extra.forEach((m) => m.dispose());
+    this.geos.forEach((g) => g.dispose());
   }
+}
+
+/**
+ * Collapses the static meshes of each rigid part (a limb, the torso, the head, a weapon) into one vertex-coloured
+ * mesh. A character drops from ~40 draw calls to ~15 while every joint group keeps animating as before.
+ * Meshes listed in `keep` (eyes, brows, mouth...) are animated individually and stay untouched.
+ */
+export function bakeRig(root: THREE.Object3D, bag: MaterialBag, keep: ReadonlySet<THREE.Object3D>) {
+  const visit = (node: THREE.Object3D) => {
+    const buckets = new Map<THREE.Side, THREE.Mesh[]>();
+    for (const c of node.children) {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh || keep.has(m) || !bag.owns(m.material)) continue;
+      const side = (m.material as THREE.MeshLambertMaterial).side;
+      if (!buckets.has(side)) buckets.set(side, []);
+      buckets.get(side)!.push(m);
+    }
+    for (const [side, meshes] of buckets) {
+      if (meshes.length < 2) continue;
+      const parts = meshes.map((m) => {
+        m.updateMatrix();
+        const g = m.geometry.clone();
+        g.applyMatrix4(m.matrix);
+        const flat = g.index ? g.toNonIndexed() : g;
+        flat.deleteAttribute("uv");
+        flat.deleteAttribute("normal");
+        const c = (m.material as THREE.MeshLambertMaterial).color;
+        const n = flat.attributes.position.count;
+        const arr = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) {
+          arr[i * 3] = c.r;
+          arr[i * 3 + 1] = c.g;
+          arr[i * 3 + 2] = c.b;
+        }
+        flat.setAttribute("color", new THREE.BufferAttribute(arr, 3));
+        return flat;
+      });
+      const merged = mergeGeometries(parts, false);
+      parts.forEach((p) => p.dispose());
+      if (!merged) continue;
+      bag.trackGeometry(merged);
+      for (const m of meshes) node.remove(m);
+      node.add(new THREE.Mesh(merged, bag.mat("#ffffff", { vertexColors: true, side })));
+    }
+    for (const c of [...node.children]) if (!(c as THREE.Mesh).isMesh) visit(c);
+  };
+  visit(root);
 }
 
 export function mesh(g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) {

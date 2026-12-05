@@ -1,5 +1,5 @@
 export type Action = "attack" | "roll" | "jump" | "potion" | "interact";
-export type UiShortcut = "profile" | "inventory" | "quests" | "map" | "close";
+export type UiShortcut = "profile" | "inventory" | "quests" | "map" | "options" | "close";
 
 const KEY_ACTIONS: Record<string, Action> = {
   KeyJ: "attack",
@@ -20,6 +20,7 @@ const KEY_UI: Record<string, UiShortcut> = {
   Tab: "inventory",
   KeyL: "quests",
   KeyM: "map",
+  KeyO: "options",
   Escape: "close",
 };
 
