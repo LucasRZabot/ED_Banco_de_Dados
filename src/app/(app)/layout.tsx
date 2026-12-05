@@ -19,14 +19,19 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
 async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
   const sidebarOpen = (await cookies()).get("sidebar_state")?.value !== "false";
-  const subtitle = user.role === "REQUESTER" && user.sector ? `Chefia · ${user.sector.name}` : ROLE_LABELS[user.role];
+  const subtitle =
+    user.role === "REQUESTER" && user.sector
+      ? `Chefia · ${user.sector.name}`
+      : user.role === "NUTRITION" && user.sector
+        ? `Nutrição · ${user.sector.name}`
+        : ROLE_LABELS[user.role];
 
   return (
     <SidebarProvider defaultOpen={sidebarOpen}>
       <AppSidebar user={{ name: user.name, email: user.email, role: user.role, subtitle }} />
       <SidebarInset>
         <Topbar>
-          {user.role !== "ADMIN" ? (
+          {user.role === "FINANCEIRO" || user.role === "REQUESTER" ? (
             <Suspense fallback={null}>
               <NotificationsBell user={user} />
             </Suspense>
