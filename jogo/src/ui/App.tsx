@@ -7,6 +7,7 @@ import { TouchControls } from "./hud/TouchControls";
 import { InventoryPanel } from "./panels/InventoryPanel";
 import { MapPanel } from "./panels/MapPanel";
 import { NpcDialog } from "./panels/NpcDialog";
+import { OptionsPanel } from "./panels/OptionsPanel";
 import { ProfilePanel } from "./panels/ProfilePanel";
 import { QuestsPanel } from "./panels/QuestsPanel";
 import { ShopPanel } from "./panels/ShopPanel";
@@ -55,6 +56,7 @@ function Screens() {
       {panel === "inventory" && <InventoryPanel onClose={close} />}
       {panel === "quests" && <QuestsPanel onClose={close} />}
       {panel === "map" && <MapPanel onClose={close} />}
+      {panel === "options" && <OptionsPanel onClose={close} />}
       {panel === "shop" && <ShopPanel onClose={close} />}
       {panel === "npc" && npcId && <NpcDialog npcId={npcId} onClose={close} />}
       {s.dead && (

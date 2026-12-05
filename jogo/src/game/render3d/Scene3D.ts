@@ -12,7 +12,8 @@ import { IDLE_POSE, type Figure, type FigurePose } from "./figure";
 import { buildHumanoid } from "./humanoid";
 import { Overlay } from "./overlay";
 import { Sky } from "./sky";
-import { World3D } from "./World3D";
+import { PRESET_STEP, QUALITY_STEPS, type QualityPref } from "../settings";
+import { World3D, type ViewInfo } from "./World3D";
 
 interface Ent {
   fig: Figure;
@@ -31,6 +32,25 @@ export interface SceneStats {
   triangles: number;
   pixelRatio: number;
   mobile: boolean;
+  quality: QualityPref;
+  step: number;
+  level: string;
+  radius: number;
+  genMs: number;
+  maxGenMs: number;
+}
+
+/** True when WebGL is rendered on the CPU (SwiftShader, llvmpipe...), where frame cost scales with geometry and pixels. */
+export function detectSoftwareRenderer(): boolean {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    const name = info ? String(gl!.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return /swiftshader|llvmpipe|software|softpipe/i.test(name);
+  } catch {
+    return false;
+  }
 }
 
 export function detectMobile(): boolean {
@@ -54,16 +74,26 @@ export class Scene3D {
   private camPos = new THREE.Vector3();
   private camInit = false;
   private mobile: boolean;
-  private pixelCap: number;
-  private pixelRatio: number;
-  private fixedRes: boolean;
+  private software: boolean;
+  private pixelRatio = 1;
+  private forcedRes: number | null;
+  private forcedView: number | null;
+  private radius = 7;
+  private step = 0;
+  private appliedStep = -1;
+  private pref: QualityPref = "auto";
+  private shadowsOn = true;
+  private settle = 3;
+  private goodSecs = 0;
+  private blockUpUntil = 0;
+  private lastUp = 0;
+  private lastReal = performance.now();
   private width = 1;
   private height = 1;
   private t = 0;
   private fpsAcc = 0;
   private fpsFrames = 0;
   private fps = 60;
-  private lowTimer = 0;
   private lastPlayerPos = new THREE.Vector3(1e9, 0, 0);
 
   private player: Ent | null = null;
@@ -88,25 +118,35 @@ export class Scene3D {
   ) {
     THREE.ColorManagement.enabled = false;
     this.mobile = detectMobile();
+    this.software = detectSoftwareRenderer();
     const q = new URLSearchParams(window.location.search);
+    this.pref = game.settings.quality;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !this.mobile,
+      antialias: !this.mobile && !this.software && (this.pref === "auto" || this.pref === "alto"),
       powerPreference: "high-performance",
       alpha: false,
     });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-    this.pixelCap = this.mobile ? 1.5 : 2;
     const forced = parseFloat(q.get("res") ?? "");
-    this.fixedRes = Number.isFinite(forced);
-    this.pixelRatio = this.fixedRes ? forced : Math.min(window.devicePixelRatio || 1, this.pixelCap);
+    this.forcedRes = Number.isFinite(forced) ? forced : null;
+    this.forcedView = parseInt(q.get("view") ?? "", 10) || null;
+    this.step = this.startStep();
+    const st = QUALITY_STEPS[this.step];
+    this.radius = this.forcedView ?? this.cap(st.radius, 5);
+    this.pixelRatio = this.targetRatio(st.pixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
 
-    const radius = parseInt(q.get("view") ?? "", 10) || (this.mobile ? 4 : 7);
-    this.world = new World3D({ radius, grassRadius: this.mobile ? 2 : 3, budgetMs: this.mobile ? 3 : 5 });
+    this.world = new World3D({
+      radius: this.radius,
+      grassRadius: this.cap(st.grassRadius, 2),
+      grassDensity: st.grassDensity,
+      lodNear: st.lodNear,
+      budgetMs: this.mobile ? 3 : 5,
+    });
     this.scene.add(this.world.group);
     this.scene.background = new THREE.Color(FOG);
-    const far = radius * 32 - 10;
+    const far = this.radius * 32 - 10;
     this.scene.fog = new THREE.Fog(FOG, far * 0.38, far);
     this.camera.far = 1800;
     this.scene.add(this.sky.group, this.hemi, this.sun, this.sun.target);
@@ -138,6 +178,7 @@ export class Scene3D {
     this.shared.push(iMat);
 
     const p = game.player;
+    this.applyStep(this.step, true);
     this.world.warm(p.x, p.z, this.mobile ? 2 : 3);
     this.resize(window.innerWidth, window.innerHeight);
   }
@@ -163,6 +204,12 @@ export class Scene3D {
       triangles: this.renderer.info.render.triangles,
       pixelRatio: this.pixelRatio,
       mobile: this.mobile,
+      quality: this.pref,
+      step: this.step,
+      level: QUALITY_STEPS[this.step].label,
+      radius: this.radius,
+      genMs: this.world.stats.genMs,
+      maxGenMs: this.world.stats.maxGenMs,
     };
   }
 
@@ -231,6 +278,7 @@ export class Scene3D {
 
   private placeShadow(e: Ent, x: number, z: number, y: number, scale: number) {
     const g = heightAt(x, z);
+    e.shadow.visible = this.shadowsOn;
     e.shadow.position.set(x, g + 0.06, z);
     const h = Math.max(0, y - g);
     e.shadow.scale.setScalar(Math.max(0.2, scale * (1 - Math.min(0.6, h * 0.08))));
@@ -540,7 +588,7 @@ export class Scene3D {
     if (moved > 120) this.world.warm(p.x, p.z, 2);
     this.lastPlayerPos.set(p.x, p.y, p.z);
 
-    this.world.update(p.x, p.z, this.t, this.camera.position.x, this.camera.position.z);
+    this.world.update(p.x, p.z, this.t, this.viewInfo());
     this.syncPlayer();
     this.syncNpcs();
     this.syncMonsters(dt);
@@ -556,27 +604,101 @@ export class Scene3D {
 
     this.overlay.update(g, this.camera, this.width, this.height, this.t);
     this.renderer.render(this.scene, this.camera);
-    this.trackPerformance(dt);
+    const now = performance.now();
+    this.trackPerformance(Math.min(1, (now - this.lastReal) / 1000));
+    this.lastReal = now;
+    this.syncPreference();
   }
 
-  /** Lowers the render resolution when the device can't hold ~45fps, and recovers when it can. */
-  private trackPerformance(dt: number) {
-    this.fpsAcc += dt;
+  private viewInfo(): ViewInfo {
+    const f = this.v.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const l = Math.hypot(f.x, f.z) || 1;
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * this.camera.aspect);
+    return { x: this.camera.position.x, z: this.camera.position.z, fx: f.x / l, fz: f.z / l, halfFov };
+  }
+
+  /** Caps a value on small screens; unchanged on desktop. */
+  private cap(v: number, mobileMax: number) {
+    return this.mobile ? Math.min(v, mobileMax) : v;
+  }
+
+  private targetRatio(stepRatio: number) {
+    if (this.forcedRes !== null) return this.forcedRes;
+    return Math.min(window.devicePixelRatio || 1, stepRatio, this.mobile ? 1.5 : 99);
+  }
+
+  /** Ladder rung the current preference starts from. Auto begins conservative on slow targets and climbs from there. */
+  private startStep(): number {
+    if (this.pref !== "auto") return this.clampStep(PRESET_STEP[this.pref]);
+    if (this.software) return 3;
+    return this.mobile ? 2 : 1;
+  }
+
+  private clampStep(i: number) {
+    return Math.max(0, Math.min(QUALITY_STEPS.length - 1, i));
+  }
+
+  private applyStep(i: number, force = false) {
+    if (i === this.appliedStep && !force) return;
+    this.appliedStep = i;
+    this.step = i;
+    const st = QUALITY_STEPS[i];
+    const ratio = this.targetRatio(st.pixelRatio);
+    if (Math.abs(ratio - this.pixelRatio) > 0.01) this.setPixelRatio(ratio);
+    this.radius = this.forcedView ?? this.cap(st.radius, 5);
+    this.world.configure({ radius: this.radius, grassRadius: this.cap(st.grassRadius, 2), grassDensity: st.grassDensity, lodNear: st.lodNear });
+    const far = this.radius * 32 - 10;
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = far * 0.38;
+    fog.far = far;
+    this.shadowsOn = st.shadows;
+    document.documentElement.dataset.lite = st.lite ? "1" : "0";
+  }
+
+  /** Applies a preference change coming from the options menu. */
+  private syncPreference() {
+    const pref = this.game.settings.quality;
+    if (pref === this.pref) return;
+    this.pref = pref;
+    this.settle = 2;
+    this.goodSecs = 0;
+    this.applyStep(this.startStep(), true);
+  }
+
+  /**
+   * Measures the real frame rate (not the clamped simulation step) and, in Auto, walks the quality ladder:
+   * down quickly when below ~50fps, up slowly after a sustained stretch near 60fps.
+   */
+  private trackPerformance(real: number) {
+    this.fpsAcc += real;
     this.fpsFrames++;
     if (this.fpsAcc < 1) return;
     this.fps = this.fpsFrames / this.fpsAcc;
     this.fpsAcc = 0;
     this.fpsFrames = 0;
-    if (this.fixedRes) return;
-    if (this.fps < 40 && this.pixelRatio > 0.75) {
-      this.lowTimer = 0;
-      this.setPixelRatio(Math.max(0.75, this.pixelRatio * 0.85));
-    } else if (this.fps > 56 && this.pixelRatio < Math.min(window.devicePixelRatio || 1, this.pixelCap)) {
-      this.lowTimer += 1;
-      if (this.lowTimer > 4) {
-        this.lowTimer = 0;
-        this.setPixelRatio(Math.min(Math.min(window.devicePixelRatio || 1, this.pixelCap), this.pixelRatio * 1.12));
+    this.game.perf = { fps: Math.round(this.fps), step: this.step, label: QUALITY_STEPS[this.step].label };
+    if (this.pref !== "auto") return;
+    if (this.settle > 0) {
+      this.settle--;
+      return;
+    }
+    const last = QUALITY_STEPS.length - 1;
+    const now = performance.now();
+    if (this.fps < 50 && this.step < last) {
+      if (now - this.lastUp < 15000) this.blockUpUntil = now + 60000;
+      this.goodSecs = 0;
+      this.settle = 2;
+      this.applyStep(this.clampStep(this.step + (this.fps < 25 ? 2 : 1)));
+    } else if (this.fps >= 57 && this.step > 0) {
+      this.goodSecs++;
+      if (this.goodSecs >= 10 && now > this.blockUpUntil) {
+        this.goodSecs = 0;
+        this.settle = 2;
+        this.lastUp = now;
+        this.applyStep(this.step - 1);
       }
+    } else {
+      this.goodSecs = 0;
     }
   }
 

@@ -1,1 +1,1 @@
-export type PanelId = "profile" | "inventory" | "quests" | "map" | "shop" | "npc";
+export type PanelId = "profile" | "inventory" | "quests" | "map" | "options" | "shop" | "npc";
