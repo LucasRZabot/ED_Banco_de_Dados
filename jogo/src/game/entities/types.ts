@@ -2,21 +2,23 @@ import type { Appearance } from "../classes/types";
 import type { Item } from "../loot/items";
 import type { MonsterDef } from "./monsterDefs";
 
-export interface Body {
+/** World axes: x east, z south, y up. Yaw 0 faces +z; forward = (sin yaw, cos yaw). */
+export interface Body3 {
   x: number;
-  /** Feet height above the ground line (world y grows upwards). */
   y: number;
+  z: number;
   vx: number;
   vy: number;
-  w: number;
-  h: number;
-  facing: 1 | -1;
+  vz: number;
+  yaw: number;
+  radius: number;
+  height: number;
   onGround: boolean;
 }
 
 export type MonsterState = "idle" | "chase" | "windup" | "strike" | "recover" | "crouch" | "lunge" | "charge" | "dive" | "hurt";
 
-export interface Monster extends Body {
+export interface Monster extends Body3 {
   id: string;
   def: MonsterDef;
   level: number;
@@ -35,9 +37,13 @@ export interface Monster extends Body {
   squash: number;
   aggro: boolean;
   homeX: number;
+  homeZ: number;
   counter: number;
   minion?: boolean;
   wasAirborne: boolean;
+  /** Dragon dive heading. */
+  dirX: number;
+  dirZ: number;
 }
 
 export interface Projectile {
@@ -46,8 +52,10 @@ export interface Projectile {
   kind: "arrow" | "orb" | "fire";
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   radius: number;
   color: string;
   damage: number;
@@ -64,13 +72,14 @@ export interface LootDrop {
   kind: "coins" | "potion" | "item";
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   amount: number;
   item?: Item;
   t: number;
   needsInteract: boolean;
-  /** Chest drops from quest rewards render as a chest until opened. */
   chest?: boolean;
 }
 
@@ -79,14 +88,17 @@ export interface Npc {
   name: string;
   role: "merchant" | "quest";
   x: number;
-  facing: 1 | -1;
+  z: number;
+  yaw: number;
   appearance: Appearance;
   greeting: string;
 }
 
 export interface FloatText {
+  id: string;
   x: number;
   y: number;
+  z: number;
   text: string;
   color: string;
   size: number;
@@ -98,8 +110,10 @@ export interface FloatText {
 export interface Particle {
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   life: number;
   max: number;
   color: string;

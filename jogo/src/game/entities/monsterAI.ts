@@ -1,14 +1,24 @@
-import { approach, clamp, rand, sign, uid, overlaps } from "../core/math";
+import { approach, clamp, rand, uid } from "../core/math";
 import type { Game } from "../Game";
-import { isSafe, SAFE_ZONE, WORLD_END } from "../world/biomes";
+import { collide } from "../world/props";
+import { heightAt, isSafe, SAFE_R } from "../world/terrain";
 import { MONSTERS, monsterDamage, monsterHp } from "./monsterDefs";
 import type { Monster } from "./types";
 
-export const GRAVITY = 1800;
+export const GRAVITY = 24;
+/** Conversion factors from the data tables (authored in 2D pixels) to metres. */
+export const SZ = 1 / 58;
+export const SPD = 1 / 34;
+export const RNG = 1 / 30;
+export const AGGRO = 1 / 24;
 
-export function createMonster(kind: string, x: number, level: number, y = 0): Monster {
+const tmp = { x: 0, z: 0 };
+
+export function createMonster(kind: string, x: number, z: number, level: number, lift = 0): Monster {
   const def = MONSTERS[kind];
   const hp = monsterHp(def, level);
+  const radius = Math.max(0.38, (def.w * SZ) / 2);
+  const y = heightAt(x, z) + lift;
   return {
     id: uid("m"),
     def,
@@ -18,12 +28,14 @@ export function createMonster(kind: string, x: number, level: number, y = 0): Mo
     damage: monsterDamage(def, level),
     x,
     y,
+    z,
     vx: 0,
     vy: 0,
-    w: def.w,
-    h: def.h,
-    facing: -1,
-    onGround: y <= 0,
+    vz: 0,
+    yaw: rand(0, Math.PI * 2),
+    radius,
+    height: def.h * SZ,
+    onGround: lift <= 0,
     state: "idle",
     stateT: rand(0.2, 1.2),
     attackCd: rand(0.5, 1.2),
@@ -36,9 +48,33 @@ export function createMonster(kind: string, x: number, level: number, y = 0): Mo
     squash: 0,
     aggro: false,
     homeX: x,
+    homeZ: z,
     counter: 0,
     wasAirborne: false,
+    dirX: 0,
+    dirZ: 1,
   };
+}
+
+const angleDiff = (a: number, b: number) => {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+};
+
+function turn(m: Monster, target: number, dt: number, rate = 10) {
+  m.yaw += angleDiff(m.yaw, target) * Math.min(1, rate * dt);
+}
+
+function steer(m: Monster, dx: number, dz: number, speed: number, accel: number, dt: number) {
+  m.vx = approach(m.vx, dx * speed, accel * dt);
+  m.vz = approach(m.vz, dz * speed, accel * dt);
+}
+
+function brake(m: Monster, rate: number, dt: number) {
+  m.vx = approach(m.vx, 0, rate * dt);
+  m.vz = approach(m.vz, 0, rate * dt);
 }
 
 export function updateMonster(m: Monster, g: Game, dt: number) {
@@ -51,123 +87,179 @@ export function updateMonster(m: Monster, g: Game, dt: number) {
 
   if (m.dead) {
     m.deathT -= dt;
-    m.vx *= 0.9;
+    brake(m, 20, dt);
     integrate(m, dt);
     return;
   }
 
   const dx = p.x - m.x;
-  const dist = Math.abs(dx);
-  const dir = sign(dx) as 1 | -1;
-  const playerTargetable = !p.dead && !isSafe(p.x) && p.classId !== "aldeao";
-  m.aggro = playerTargetable && (dist < m.def.aggroRange || (m.aggro && dist < m.def.aggroRange * 1.6));
+  const dz = p.z - m.z;
+  const dist = Math.hypot(dx, dz) || 0.0001;
+  const nx = dx / dist;
+  const nz = dz / dist;
+  const range = m.def.aggroRange * AGGRO;
+  const targetable = !p.dead && !isSafe(p.x, p.z) && p.classId !== "aldeao";
+  m.aggro = targetable && (dist < range || (m.aggro && dist < range * 1.6));
 
   if (m.hurtT > 0) {
     m.hurtT -= dt;
-    m.vx = approach(m.vx, 0, 900 * dt);
+    brake(m, 25, dt);
     integrate(m, dt);
     return;
   }
 
+  const v = { nx, nz, dist };
   switch (m.def.ai) {
     case "hopper":
-      hopper(m, g, dt, dir);
+      hopper(m, g, dt, v);
       break;
     case "slimeKing":
-      slimeKing(m, g, dt, dir, dist);
+      slimeKing(m, g, dt, v);
       break;
     case "melee":
     case "heavy":
-      melee(m, g, dt, dir, dist);
+      melee(m, g, dt, v);
       break;
     case "knight":
-      knight(m, g, dt, dir, dist);
+      knight(m, g, dt, v);
       break;
     case "lunger":
-      lunger(m, g, dt, dir, dist);
+      lunger(m, g, dt, v);
       break;
     case "dragon":
-      dragon(m, g, dt, dir);
+      dragon(m, g, dt, v);
       break;
   }
-
   integrate(m, dt);
+}
 
-  // Monsters never enter the village.
-  if (isSafe(m.x)) {
-    const edge = m.x - SAFE_ZONE.start < SAFE_ZONE.end - m.x ? SAFE_ZONE.start : SAFE_ZONE.end;
-    m.x = edge + (edge === SAFE_ZONE.start ? -2 : 2);
-    m.vx = 0;
-  }
+interface Vec {
+  nx: number;
+  nz: number;
+  dist: number;
 }
 
 function integrate(m: Monster, dt: number) {
-  if (!m.def.flying || m.dead) {
+  const ox = m.x;
+  const oz = m.z;
+  let nx = m.x + m.vx * dt;
+  let nz = m.z + m.vz * dt;
+  const flying = m.def.flying && !m.dead;
+
+  collide(nx, nz, m.radius * 0.8, tmp);
+  nx = tmp.x;
+  nz = tmp.z;
+
+  const d2 = nx * nx + nz * nz;
+  const lim = SAFE_R + m.radius;
+  if (!m.minion && d2 < lim * lim) {
+    const d = Math.sqrt(d2) || 1;
+    nx = (nx / d) * lim;
+    nz = (nz / d) * lim;
+  }
+
+  let ground = heightAt(nx, nz);
+  if (!flying && ground < -0.7 && heightAt(ox, oz) >= -0.7) {
+    nx = ox;
+    nz = oz;
+    m.vx = 0;
+    m.vz = 0;
+    ground = heightAt(nx, nz);
+  } else if (!flying && m.onGround && ground - m.y > 0.75) {
+    nx = ox;
+    nz = oz;
+    m.vx *= 0.3;
+    m.vz *= 0.3;
+    ground = heightAt(nx, nz);
+  }
+  m.x = nx;
+  m.z = nz;
+
+  if (flying) {
+    m.y += m.vy * dt;
+    if (m.y < ground + 1.2) m.y = ground + 1.2;
+    m.onGround = false;
+  } else {
     m.vy -= GRAVITY * dt;
     m.y += m.vy * dt;
-    if (m.y <= 0) {
-      if (!m.onGround && m.vy < -200) m.squash = Math.min(0.45, -m.vy / 1600);
-      m.y = 0;
+    if (m.y <= ground) {
+      if (!m.onGround && m.vy < -6) m.squash = Math.min(0.45, -m.vy / 45);
+      m.y = ground;
       m.vy = 0;
       m.onGround = true;
-    } else m.onGround = false;
-  } else {
-    m.y += m.vy * dt;
+    } else if (m.y - ground > 0.15) m.onGround = false;
   }
-  m.x = clamp(m.x + m.vx * dt, 20, WORLD_END - 20);
+}
+
+function touching(m: Monster, g: Game, pad = 0.4) {
+  const p = g.player;
+  const d = Math.hypot(p.x - m.x, p.z - m.z);
+  if (d > m.radius + p.radius + pad) return false;
+  return p.y < m.y + m.height && p.y + p.height > m.y;
 }
 
 function contactDamage(m: Monster, g: Game, mult = 1) {
   if (m.touchCd > 0) return;
-  if (overlaps(m, g.player)) {
-    if (g.damagePlayer(m.damage * mult, m.x, { slow: m.def.slows })) m.touchCd = m.def.attackCooldown;
+  if (touching(m, g)) {
+    if (g.damagePlayer(m.damage * mult, m.x, m.z, { slow: m.def.slows })) m.touchCd = m.def.attackCooldown;
   }
 }
 
-function hopper(m: Monster, g: Game, dt: number, dir: 1 | -1) {
+function wanderHeading(m: Monster) {
+  const ox = m.homeX - m.x;
+  const oz = m.homeZ - m.z;
+  if (Math.hypot(ox, oz) > 18) return Math.atan2(ox, oz) + rand(-0.5, 0.5);
+  return rand(0, Math.PI * 2);
+}
+
+function hopper(m: Monster, g: Game, dt: number, v: Vec) {
   if (m.onGround) {
-    m.vx = approach(m.vx, 0, 700 * dt);
+    brake(m, 22, dt);
     m.stateT -= dt;
     if (m.stateT <= 0) {
-      const d = m.aggro ? dir : (Math.random() < 0.5 ? -1 : 1) as 1 | -1;
-      if (!m.aggro && Math.abs(m.x - m.homeX) > 250) m.facing = sign(m.homeX - m.x) as 1 | -1;
-      else m.facing = d;
-      m.vy = rand(380, 520);
-      m.vx = m.facing * m.def.speed * (m.aggro ? 1.8 : 0.8);
+      m.yaw = m.aggro ? Math.atan2(v.nx, v.nz) : wanderHeading(m);
+      m.vy = rand(5.2, 7);
+      const s = m.def.speed * SPD * (m.aggro ? 1.8 : 0.75);
+      m.vx = Math.sin(m.yaw) * s;
+      m.vz = Math.cos(m.yaw) * s;
       m.squash = -0.3;
-      m.stateT = m.aggro ? rand(0.55, 1.0) : rand(1.0, 2.2);
+      m.stateT = m.aggro ? rand(0.5, 0.95) : rand(1.0, 2.2);
     }
   }
   if (m.aggro) contactDamage(m, g);
 }
 
-function slimeKing(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
+function slimeKing(m: Monster, g: Game, dt: number, v: Vec) {
   const enraged = m.hp < m.maxHp * 0.5;
   if (m.onGround) {
     if (m.wasAirborne) {
       m.wasAirborne = false;
       g.shake(10);
-      g.burst(m.x, 6, "#7fd4ff", 22, 340, "ring");
-      if (g.player.onGround && dist < 230) g.damagePlayer(m.damage * 1.2, m.x, { slow: true });
+      g.burst(m.x, m.y + 0.2, m.z, "#7fd4ff", 22, 9, "ring");
+      g.burst(m.x, m.y + 0.3, m.z, "#8fdcff", 18, 9, "circle");
+      if (g.player.onGround && v.dist < 7.5) g.damagePlayer(m.damage * 1.2, m.x, m.z, { slow: true });
       m.counter++;
       if (m.counter % 3 === 0) {
         const minions = g.monsters.filter((o) => o.minion && !o.dead).length;
         for (let i = 0; i < 2 && minions + i < 4; i++) {
-          const s = createMonster("slime", m.x + (i ? 60 : -60), 3, 30);
+          const s = createMonster("slime", m.x + (i ? 2 : -2), m.z, 3, 0.8);
           s.minion = true;
-          s.vy = 420;
-          s.vx = (i ? 1 : -1) * 220;
+          s.vy = 7;
+          s.vx = (i ? 1 : -1) * 5;
           s.homeX = m.x;
+          s.homeZ = m.z;
           g.monsters.push(s);
         }
       }
     }
-    m.vx = approach(m.vx, 0, 900 * dt);
+    brake(m, 28, dt);
     m.stateT -= dt;
     if (m.stateT <= 0 && m.aggro) {
-      m.facing = dir;
-      m.vy = enraged ? 760 : 680;
-      m.vx = dir * Math.min(dist * 1.1, m.def.speed * (enraged ? 2.6 : 2));
+      m.yaw = Math.atan2(v.nx, v.nz);
+      m.vy = enraged ? 13 : 11.5;
+      const s = Math.min(v.dist * 1.1, m.def.speed * SPD * (enraged ? 2.6 : 2));
+      m.vx = v.nx * s;
+      m.vz = v.nz * s;
       m.squash = -0.35;
       m.stateT = enraged ? 0.75 : 1.2;
     }
@@ -175,23 +267,28 @@ function slimeKing(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
   if (m.aggro) contactDamage(m, g, 0.8);
 }
 
-function melee(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
+function melee(m: Monster, g: Game, dt: number, v: Vec) {
   const heavy = m.def.ai === "heavy";
+  const p = g.player;
   if (m.state === "windup") {
-    m.vx = approach(m.vx, 0, 1200 * dt);
+    brake(m, 40, dt);
     m.stateT -= dt;
+    turn(m, Math.atan2(v.nx, v.nz), dt, 6);
     if (m.stateT <= 0) {
       m.state = "strike";
       m.stateT = 0.18;
-      const p = g.player;
-      const reach = m.def.attackRange + (heavy ? 50 : 22);
-      const inFront = sign(p.x - m.x) === m.facing || Math.abs(p.x - m.x) < 30;
+      const reach = m.def.attackRange * RNG + (heavy ? 1.6 : 0.8) + p.radius;
+      const fx = Math.sin(m.yaw);
+      const fz = Math.cos(m.yaw);
+      const inFront = fx * v.nx + fz * v.nz > 0.2 || v.dist < 1;
+      const dy = p.y - m.y;
       if (heavy) {
         g.shake(8);
-        g.burst(m.x + m.facing * 70, 4, "#a89a88", 16, 260, "circle");
-        if (Math.abs(p.x - m.x) < reach && p.y < 60) g.damagePlayer(m.damage, m.x);
-      } else if (inFront && Math.abs(p.x - m.x) < reach && p.y < 110) {
-        g.damagePlayer(m.damage, m.x);
+        g.burst(m.x + fx * 2.2, m.y + 0.2, m.z + fz * 2.2, "#a89a88", 16, 6, "circle");
+        g.burst(m.x + fx * 2.2, m.y + 0.1, m.z + fz * 2.2, "#ffffff", 1, 0, "ring");
+        if (v.dist < reach && dy < 1.2) g.damagePlayer(m.damage, m.x, m.z);
+      } else if (inFront && v.dist < reach && dy < 2.4) {
+        g.damagePlayer(m.damage, m.x, m.z);
       }
     }
     return;
@@ -206,16 +303,17 @@ function melee(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
     return;
   }
   if (m.state === "recover") {
-    m.vx = approach(m.vx, 0, 900 * dt);
+    brake(m, 30, dt);
     m.stateT -= dt;
     if (m.stateT <= 0) m.state = "chase";
     return;
   }
   if (m.aggro) {
-    m.facing = dir;
-    if (dist > m.def.attackRange * 0.75) m.vx = approach(m.vx, dir * m.def.speed, 900 * dt);
+    turn(m, Math.atan2(v.nx, v.nz), dt, 9);
+    const reach = m.def.attackRange * RNG;
+    if (v.dist > reach * 0.8 + p.radius) steer(m, v.nx, v.nz, m.def.speed * SPD, 28, dt);
     else {
-      m.vx = approach(m.vx, 0, 1200 * dt);
+      brake(m, 36, dt);
       if (m.attackCd <= 0) {
         m.state = "windup";
         m.stateT = heavy ? 0.8 : 0.42;
@@ -224,16 +322,20 @@ function melee(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
   } else wander(m, dt);
 }
 
-function knight(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
+function knight(m: Monster, g: Game, dt: number, v: Vec) {
   m.counter += dt;
   if (m.state === "charge") {
     m.stateT -= dt;
     if (m.stateT > 0.7) {
-      m.vx = approach(m.vx, 0, 2000 * dt);
+      brake(m, 60, dt);
+      turn(m, Math.atan2(v.nx, v.nz), dt, 8);
+      m.dirX = Math.sin(m.yaw);
+      m.dirZ = Math.cos(m.yaw);
     } else {
-      m.vx = m.facing * 760;
+      m.vx = m.dirX * 21;
+      m.vz = m.dirZ * 21;
       contactDamage(m, g, 1.3);
-      if (Math.random() < 0.6) g.burst(m.x - m.facing * 30, 60, "#9b5cff", 1, 60, "spark");
+      if (Math.random() < 0.6) g.burst(m.x - m.dirX * 0.9, m.y + 1.2, m.z - m.dirZ * 0.9, "#9b5cff", 1, 2, "spark");
     }
     if (m.stateT <= 0) {
       m.state = "recover";
@@ -242,24 +344,25 @@ function knight(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
     }
     return;
   }
-  if (m.aggro && m.counter > (m.hp < m.maxHp * 0.5 ? 3.2 : 5) && m.state === "chase" && dist > 140) {
+  if (m.aggro && m.counter > (m.hp < m.maxHp * 0.5 ? 3.2 : 5) && m.state === "chase" && v.dist > 5) {
     m.state = "charge";
-    m.facing = dir;
     m.stateT = 1.4;
     return;
   }
-  melee(m, g, dt, dir, dist);
+  melee(m, g, dt, v);
   if (m.state === "idle" && m.aggro) m.state = "chase";
 }
 
-function lunger(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
+function lunger(m: Monster, g: Game, dt: number, v: Vec) {
   if (m.state === "crouch") {
-    m.vx = approach(m.vx, 0, 1500 * dt);
+    brake(m, 45, dt);
     m.stateT -= dt;
+    turn(m, Math.atan2(v.nx, v.nz), dt, 12);
     if (m.stateT <= 0) {
       m.state = "lunge";
-      m.vx = m.facing * 640;
-      m.vy = 300;
+      m.vx = Math.sin(m.yaw) * 14;
+      m.vz = Math.cos(m.yaw) * 14;
+      m.vy = 6.5;
       m.onGround = false;
       m.stateT = 0.2;
     }
@@ -275,25 +378,28 @@ function lunger(m: Monster, g: Game, dt: number, dir: 1 | -1, dist: number) {
     return;
   }
   if (m.aggro) {
-    m.facing = dir;
-    if (m.attackCd <= 0 && dist < m.def.attackRange && dist > 60) {
+    turn(m, Math.atan2(v.nx, v.nz), dt, 10);
+    const range = m.def.attackRange * RNG;
+    if (m.attackCd <= 0 && v.dist < range && v.dist > 2) {
       m.state = "crouch";
       m.stateT = 0.45;
-    } else if (m.attackCd > 0 && dist < 160) {
-      m.vx = approach(m.vx, -dir * m.def.speed * 0.6, 900 * dt);
-    } else m.vx = approach(m.vx, dir * m.def.speed, 1100 * dt);
+    } else if (m.attackCd > 0 && v.dist < 5) {
+      steer(m, -v.nx, -v.nz, m.def.speed * SPD * 0.6, 28, dt);
+    } else steer(m, v.nx, v.nz, m.def.speed * SPD, 32, dt);
     contactDamage(m, g, 0.5);
   } else wander(m, dt);
 }
 
-function dragon(m: Monster, g: Game, dt: number, dir: 1 | -1) {
+function dragon(m: Monster, g: Game, dt: number, v: Vec) {
   const p = g.player;
+  const ground = heightAt(m.x, m.z);
   if (m.state === "dive") {
     m.stateT -= dt;
     const t = m.stateT;
-    const targetY = t > 0.9 ? 40 : 240;
+    const targetY = t > 0.9 ? Math.max(ground, p.y) + 1.2 : ground + 8;
     m.vy = (targetY - m.y) * 4;
-    m.vx = m.facing * 520;
+    m.vx = m.dirX * 15;
+    m.vz = m.dirZ * 15;
     contactDamage(m, g, 1.2);
     if (t <= 0) {
       m.state = "chase";
@@ -301,36 +407,49 @@ function dragon(m: Monster, g: Game, dt: number, dir: 1 | -1) {
     }
     return;
   }
-  const hoverY = 230 + Math.sin(m.anim * 1.6) * 30;
+  const hoverY = ground + 7 + Math.sin(m.anim * 1.6) * 1;
   const side = m.counter % 2 === 0 ? -1 : 1;
-  const targetX = p.x + side * 280;
-  m.vx = approach(m.vx, clamp((targetX - m.x) * 2, -m.def.speed, m.def.speed), 600 * dt);
+  const ang = Math.atan2(m.x - p.x, m.z - p.z) + side * 0.15;
+  const tx = p.x + Math.sin(ang) * 10;
+  const tz = p.z + Math.cos(ang) * 10;
+  const sp = m.def.speed * SPD;
+  m.vx = approach(m.vx, clamp((tx - m.x) * 1.6, -sp, sp), 18 * dt);
+  m.vz = approach(m.vz, clamp((tz - m.z) * 1.6, -sp, sp), 18 * dt);
   m.vy = (hoverY - m.y) * 3;
-  m.facing = dir;
+  turn(m, Math.atan2(v.nx, v.nz), dt, 4);
   if (m.aggro && m.attackCd <= 0) {
     m.counter++;
     if (m.counter % 3 === 0) {
       m.state = "dive";
       m.stateT = 1.8;
+      m.dirX = v.nx;
+      m.dirZ = v.nz;
       return;
     }
-    const mouthX = m.x + m.facing * 120;
-    const mouthY = m.y + 70;
+    const fx = Math.sin(m.yaw);
+    const fz = Math.cos(m.yaw);
+    const mx = m.x + fx * 3.6;
+    const mz = m.z + fz * 3.6;
+    const my = m.y + 1.4;
     for (let i = 0; i < 3; i++) {
-      const tx = p.x + (i - 1) * 90;
-      const time = 0.75 + i * 0.08;
+      const tpx = p.x + (i - 1) * 3.2 * fz;
+      const tpz = p.z - (i - 1) * 3.2 * fx;
+      const T = 0.85 + i * 0.1;
+      const gr = 14;
       g.spawnEnemyProjectile({
-        x: mouthX,
-        y: mouthY,
-        vx: (tx - mouthX) / time,
-        vy: (0 - mouthY) / time + 0.5 * 500 * time,
-        gravity: 500,
+        x: mx,
+        y: my,
+        z: mz,
+        vx: (tpx - mx) / T,
+        vy: (p.y + 0.6 - my) / T + 0.5 * gr * T,
+        vz: (tpz - mz) / T,
+        gravity: gr,
         damage: m.damage * 0.7,
-        radius: 16,
+        radius: 0.55,
         color: "#ff7a2f",
       });
     }
-    g.burst(mouthX, mouthY, "#ffb347", 10, 200, "spark");
+    g.burst(mx, my, mz, "#ffb347", 10, 6, "spark");
     m.attackCd = m.def.attackCooldown * (m.hp < m.maxHp * 0.5 ? 0.7 : 1);
   }
 }
@@ -338,11 +457,13 @@ function dragon(m: Monster, g: Game, dt: number, dir: 1 | -1) {
 function wander(m: Monster, dt: number) {
   m.stateT -= dt;
   if (m.stateT <= 0) {
-    m.stateT = rand(1.2, 3);
-    const off = m.x - m.homeX;
-    m.facing = Math.abs(off) > 200 ? (sign(-off) as 1 | -1) : Math.random() < 0.5 ? -1 : 1;
+    m.stateT = rand(1.4, 3.4);
+    m.yaw = wanderHeading(m);
     m.state = Math.random() < 0.35 ? "idle" : "chase";
   }
-  const target = m.state === "idle" ? 0 : m.facing * m.def.speed * 0.35;
-  m.vx = approach(m.vx, target, 600 * dt);
+  if (m.state === "idle") brake(m, 18, dt);
+  else {
+    const s = m.def.speed * SPD * 0.4;
+    steer(m, Math.sin(m.yaw), Math.cos(m.yaw), s, 18, dt);
+  }
 }

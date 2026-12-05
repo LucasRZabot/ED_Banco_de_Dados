@@ -19,12 +19,14 @@ function Joystick() {
       dy = (dy / d) * R;
     }
     game.input.joystickX = dx / R;
+    game.input.joystickY = -dy / R;
     setState({ ox, oy, dx, dy });
   };
 
   const end = () => {
     pointer.current = null;
     game.input.joystickX = 0;
+    game.input.joystickY = 0;
     setState(null);
   };
 
@@ -80,6 +82,42 @@ function Joystick() {
         />
       </div>
     </div>
+  );
+}
+
+/** Dragging anywhere on the right half rotates the camera; each finger is tracked by pointer id. */
+function LookZone() {
+  const game = useGame();
+  const pointer = useRef<{ id: number; x: number; y: number } | null>(null);
+  return (
+    <div
+      data-testid="look-zone"
+      className="pointer-events-auto absolute bottom-0 right-0 touch-none"
+      style={{ top: 64, width: "56%" }}
+      onPointerDown={(e) => {
+        if (pointer.current) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        pointer.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      }}
+      onPointerMove={(e) => {
+        const p = pointer.current;
+        if (!p || p.id !== e.pointerId) return;
+        game.input.lookDX += e.clientX - p.x;
+        game.input.lookDY += e.clientY - p.y;
+        p.x = e.clientX;
+        p.y = e.clientY;
+      }}
+      onPointerUp={(e) => {
+        if (pointer.current?.id === e.pointerId) pointer.current = null;
+      }}
+      onPointerCancel={(e) => {
+        if (pointer.current?.id === e.pointerId) pointer.current = null;
+      }}
+      onLostPointerCapture={(e) => {
+        if (pointer.current?.id === e.pointerId) pointer.current = null;
+      }}
+    />
   );
 }
 
@@ -165,6 +203,7 @@ export function TouchControls() {
 
   return (
     <div className="pointer-events-none absolute inset-0">
+      <LookZone />
       <div className="pointer-events-auto">
         <Joystick />
       </div>

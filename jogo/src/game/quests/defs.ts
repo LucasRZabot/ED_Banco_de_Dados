@@ -23,8 +23,6 @@ export interface QuestDef {
   /** Monster kind used for the quest card icon. */
   icon: string;
   giver?: string;
-  /** World x hint shown on the map. */
-  hintX?: number;
 }
 
 const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
@@ -34,7 +32,6 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     objectives: [{ type: "kill", target: "slime", count: 5, label: "Derrote Slimes" }],
     rewards: { xp: 60, coins: 50, potions: 1 },
     icon: "slime",
-    hintX: 1500,
   },
   {
     title: "Ameaça na Floresta",
@@ -45,7 +42,6 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     ],
     rewards: { xp: 220, coins: 80, attrPoints: 3 },
     icon: "goblin",
-    hintX: 4600,
   },
   {
     title: "O Rei Gosmento",
@@ -53,7 +49,6 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     objectives: [{ type: "kill", target: "reiSlime", count: 1, label: "Derrote o Rei Slime" }],
     rewards: { xp: 450, coins: 300, potions: 2, item: { minRarity: "raro", level: 8, label: "Baú Raro" } },
     icon: "reiSlime",
-    hintX: 2950,
   },
   {
     title: "Ruínas Assombradas",
@@ -61,7 +56,6 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     objectives: [{ type: "kill", target: "esqueleto", count: 10, label: "Derrote Esqueletos" }],
     rewards: { xp: 900, coins: 400, potions: 2 },
     icon: "esqueleto",
-    hintX: 9400,
   },
   {
     title: "O Cavaleiro Corrompido",
@@ -69,7 +63,6 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     objectives: [{ type: "kill", target: "cavaleiro", count: 1, label: "Derrote o Cavaleiro" }],
     rewards: { xp: 1800, coins: 900, attrPoints: 3, item: { minRarity: "epico", level: 18, label: "Baú Épico" } },
     icon: "cavaleiro",
-    hintX: 10000,
   },
   {
     title: "Uivos na Neve",
@@ -77,7 +70,6 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     objectives: [{ type: "kill", target: "lobo", count: 12, label: "Derrote Lobos Sombrios" }],
     rewards: { xp: 2600, coins: 1200, potions: 3 },
     icon: "lobo",
-    hintX: 11500,
   },
   {
     title: "Fúria das Montanhas",
@@ -90,7 +82,6 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
       item: { minRarity: "lendario", level: 28, label: "Baú Lendário" },
     },
     icon: "dragao",
-    hintX: 13300,
   },
 ];
 
@@ -123,7 +114,6 @@ export function mainQuest(n: number): QuestDef {
       item: { minRarity: k % 2 === 0 ? "lendario" : "epico", level: 25 + k, label: "Baú da Caçada" },
     },
     icon: target,
-    hintX: target === "golem" || target === "lobo" ? 12000 : 9500,
   };
 }
 
@@ -147,7 +137,6 @@ export const SIDE_QUESTS: QuestDef[] = [
     rewards: { xp: 120, coins: 90, potions: 3 },
     icon: "slime",
     giver: "tome",
-    hintX: 1500,
   },
   {
     id: "side-ossos",
@@ -158,7 +147,6 @@ export const SIDE_QUESTS: QuestDef[] = [
     rewards: { xp: 600, coins: 350, item: { minRarity: "raro", level: 14, label: "Relíquia Rara" } },
     icon: "esqueleto",
     giver: "tome",
-    hintX: 9400,
   },
   {
     id: "side-bandidos",
@@ -169,7 +157,6 @@ export const SIDE_QUESTS: QuestDef[] = [
     rewards: { xp: 380, coins: 260, attrPoints: 2 },
     icon: "bandido",
     giver: "bia",
-    hintX: 5500,
   },
 ];
 

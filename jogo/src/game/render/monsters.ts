@@ -1,7 +1,23 @@
 import type { Appearance } from "../classes/types";
 import { clamp, shade } from "../core/math";
-import type { Monster } from "../entities/types";
 import { drawHumanoid, roundRect, type Pose } from "./humanoid";
+
+/** Minimal monster state the 2D portrait painter needs (used for UI previews). */
+export interface MonsterLike {
+  def: { kind: string };
+  w: number;
+  h: number;
+  facing: 1 | -1;
+  anim: number;
+  squash: number;
+  hitFlash: number;
+  dead: boolean;
+  deathT: number;
+  state: string;
+  stateT: number;
+  vx: number;
+  onGround: boolean;
+}
 
 export const MONSTER_LOOKS: Record<string, Appearance> = {
   goblin: {
@@ -57,7 +73,7 @@ export const MONSTER_LOOKS: Record<string, Appearance> = {
   },
 };
 
-function monsterPose(m: Monster, t: number): Pose {
+function monsterPose(m: MonsterLike, t: number): Pose {
   let attack = -1;
   if (m.state === "windup") attack = 0.3 * clamp(1 - m.stateT / 0.42, 0, 1);
   else if (m.state === "strike") attack = 0.62;
@@ -78,7 +94,7 @@ function monsterPose(m: Monster, t: number): Pose {
   };
 }
 
-export function drawMonster(ctx: CanvasRenderingContext2D, m: Monster, t: number) {
+export function drawMonster(ctx: CanvasRenderingContext2D, m: MonsterLike, t: number) {
   ctx.save();
   if (m.dead) {
     const k = clamp(m.deathT / 0.5, 0, 1);
@@ -250,7 +266,7 @@ export function drawSlime(
   }
 }
 
-function drawWolf(ctx: CanvasRenderingContext2D, m: Monster, t: number) {
+function drawWolf(ctx: CanvasRenderingContext2D, m: MonsterLike, t: number) {
   const run = Math.abs(m.vx) > 20 ? m.anim * (Math.abs(m.vx) / 30) : 0;
   const crouch = m.state === "crouch" ? 8 : 0;
   const body = m.hitFlash > 0 ? "#bdb3e6" : "#3b3452";
@@ -313,7 +329,7 @@ function drawWolf(ctx: CanvasRenderingContext2D, m: Monster, t: number) {
   ctx.fill();
 }
 
-function drawGolem(ctx: CanvasRenderingContext2D, m: Monster, t: number) {
+function drawGolem(ctx: CanvasRenderingContext2D, m: MonsterLike, t: number) {
   const stone = m.hitFlash > 0 ? "#e6e2da" : "#8d8a83";
   const dark = shade(stone, -0.25);
   const walk = Math.abs(m.vx) > 10 ? Math.sin(m.anim * 4) : 0;
@@ -362,7 +378,7 @@ function drawGolem(ctx: CanvasRenderingContext2D, m: Monster, t: number) {
   }
 }
 
-function drawDragon(ctx: CanvasRenderingContext2D, m: Monster, t: number) {
+function drawDragon(ctx: CanvasRenderingContext2D, m: MonsterLike, t: number) {
   const red = m.hitFlash > 0 ? "#ffd0c8" : "#c0392b";
   const belly = "#f5b041";
   const flap = Math.sin(t * (m.state === "dive" ? 14 : 7));
