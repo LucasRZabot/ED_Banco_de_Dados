@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,6 +19,7 @@ export default function LoginPage() {
 }
 
 async function LoginCard() {
+  await connection();
   let emptyUsers = false;
   try {
     emptyUsers = (await db.user.count()) === 0;
