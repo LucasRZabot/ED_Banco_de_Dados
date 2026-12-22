@@ -18,4 +18,13 @@ describe("segredos de auth", () => {
     expect(example).toMatch(/^CRON_SECRET=$/m);
     expect(example).toMatch(/^BOOTSTRAP_SECRET=$/m);
   });
+
+  it("lê BOOTSTRAP_SECRET no login só depois de connection() (request time)", () => {
+    const loginPage = readFileSync("src/app/(auth)/login/page.tsx", "utf8");
+    const connectionIdx = loginPage.indexOf("await connection()");
+    const secretIdx = loginPage.indexOf("configuredBootstrapSecret()");
+    expect(loginPage).toMatch(/from "next\/server"/);
+    expect(connectionIdx).toBeGreaterThan(-1);
+    expect(secretIdx).toBeGreaterThan(connectionIdx);
+  });
 });
