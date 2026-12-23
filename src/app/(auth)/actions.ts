@@ -1,6 +1,5 @@
 "use server";
 
-import { AuthError } from "next-auth";
 import { z } from "zod";
 import { signIn, signOut } from "@/auth";
 import { bootstrapSecretMatches, configuredBootstrapSecret } from "@/lib/bootstrap-secret";
@@ -79,18 +78,21 @@ export async function bootstrapFirstAdmin(_prev: FormState, formData: FormData):
     if (err instanceof Error && err.message === "ALREADY_BOOTSTRAPPED") {
       return { error: "Já existe usuário. Entre com a conta da TI." };
     }
-    throw err;
+    return { error: "Não foi possível criar o administrador. Tente de novo." };
   }
 
   try {
-    await signIn("credentials", {
+    const url = await signIn("credentials", {
       email: parsed.data.email,
       password: parsed.data.password,
       redirect: false,
     });
-  } catch (err) {
-    if (err instanceof AuthError) return { redirectTo: "/login" };
-    throw err;
+    if (typeof url === "string" && new URL(url, "http://interno").searchParams.has("error")) {
+      return { redirectTo: "/login" };
+    }
+  } catch {
+    // Conta já existe; o callback do Auth.js não pode derrubar o host.
+    return { redirectTo: "/login" };
   }
   return { redirectTo: homePathFor("ADMIN") };
 }
@@ -109,9 +111,8 @@ export async function login(_prev: FormState, formData: FormData): Promise<FormS
       redirect: false,
     });
     if (url && new URL(url, "http://interno").searchParams.has("error")) return { error: INVALID_LOGIN };
-  } catch (err) {
-    if (err instanceof AuthError) return { error: INVALID_LOGIN };
-    throw err;
+  } catch {
+    return { error: INVALID_LOGIN };
   }
   return { redirectTo: safeRedirectPath(formData.get("callbackUrl")) };
 }

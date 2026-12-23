@@ -20,6 +20,8 @@ export const authConfig = {
       const role = auth?.user?.role as AppRole | undefined;
 
       if (PUBLIC_PATHS.some((p) => pathname === p)) return true;
+      // Host error/callback URLs like /login/callback must not go through Auth.js.
+      if (pathname.startsWith("/login/")) return Response.redirect(new URL("/login", nextUrl));
       if (!auth?.user) return false;
 
       if (pathname === "/") return Response.redirect(new URL(homePathFor(role), nextUrl));

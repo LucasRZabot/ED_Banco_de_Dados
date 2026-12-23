@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { GROK_BUILD_ACTION_ORIGINS } from "./src/lib/auth-public-host";
 import { securityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
@@ -9,6 +10,8 @@ const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
       bodySizeLimit: "20mb",
+      // Origin is *.apps.grok.bot; X-Forwarded-Host is the Vercel deployment.
+      allowedOrigins: [...GROK_BUILD_ACTION_ORIGINS],
     },
   },
   async headers() {
