@@ -24,6 +24,7 @@ import { UserMenu, type UserMenuUser } from "./user-menu";
 export function AppSidebar({ user }: { user: UserMenuUser & { role: AppRole } }) {
   const pathname = usePathname();
   const groups = navGroupsFor(user.role);
+  const nutrition = user.role === "NUTRITION";
 
   return (
     <Sidebar collapsible="icon">
@@ -35,8 +36,10 @@ export function AppSidebar({ user }: { user: UserMenuUser & { role: AppRole } })
                 <Building2 className="size-4" />
               </span>
               <span className="grid flex-1 text-left leading-tight">
-                <span className="truncate font-semibold">Financeiro</span>
-                <span className="truncate text-xs text-muted-foreground">Faturamento e Compras</span>
+                <span className="truncate font-semibold">{nutrition ? "Nutrição" : "Financeiro"}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {nutrition ? "Cardápio do SND" : "Faturamento e Compras"}
+                </span>
               </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
