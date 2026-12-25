@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Appearance } from "../classes/types";
-import { buildWeapon, G, group, MaterialBag, mesh, type Figure, type FigurePose } from "./figure";
+import { bakeRig, buildWeapon, G, group, MaterialBag, mesh, type Figure, type FigurePose } from "./figure";
 
 const HIP_Y = 0.82;
 const SHOULDER_Y = 0.5;
@@ -201,6 +201,8 @@ export function buildHumanoid(look: Appearance, accent = "#9fd8ff"): Figure {
   const cape = torso.getObjectByName("cape") as THREE.Group | undefined;
   const bowMode = weaponHold === "bow";
   const staffMode = weaponHold === "staff";
+
+  bakeRig(root, bag, new Set<THREE.Object3D>([...eyes, ...brows, mouth]));
 
   const scale = look.scale ?? 1;
   root.scale.setScalar(scale);
