@@ -201,9 +201,9 @@ class CompositePass extends Pass {
             vec3 p = viewPos(vUv, dist);
             vec3 n = normalize(cross(dFdx(p), dFdy(p)));
             float radius = 1.1;
-            float rpx = clamp(radius * proj.y * 0.5 * resolution.y / dist, 3.0, 40.0);
+            float rpx = clamp(radius * proj.y * 0.5 * resolution.y / dist, 2.0, 16.0);
             float occ = 0.0;
-            float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831;
+            float jitter = 0.4;
             for (int i = 0; i < 8; i++) {
               float fi = float(i);
               float ang = fi * 2.39996 + jitter;
@@ -330,7 +330,7 @@ export class PostFX {
     this.composite.setDefine("USE_AO", tier >= 2);
     this.composite.setDefine("USE_MOTION", o.motionBlur);
     const u = this.composite.material.uniforms;
-    u.ao.value = tier >= 2 ? 1 : 0;
+    u.ao.value = tier >= 2 ? 0.8 : 0;
     u.outline.value = o.outlines ? 1 : 0;
     this.rays.enabled = o.volumetric;
     u.rays.value = o.volumetric ? 1 : 0;

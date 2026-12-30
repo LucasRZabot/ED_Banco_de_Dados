@@ -225,7 +225,7 @@ export class Scene3D {
     sunCam.far = 340;
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.045;
-    this.sun.shadow.radius = 2.5;
+    this.sun.shadow.radius = 1;
     this.sun.shadow.intensity = 0.6;
     this.sunQ.setFromRotationMatrix(new THREE.Matrix4().lookAt(SUN_DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)));
     this.sunQInv.copy(this.sunQ).invert();
