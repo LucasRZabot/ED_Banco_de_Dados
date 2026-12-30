@@ -15,7 +15,7 @@ import { QuestManager, type QuestSave, type QuestState } from "./quests/manager"
 import type { AttrKey, Attributes } from "./stats/attributes";
 import { BIOMES, levelAtDistance } from "./world/biomes";
 import { NPCS } from "./world/npcs";
-import { loadSettings, sanitizeSettings, storeSettings, type GameSettings, type QualityPref } from "./settings";
+import { applyUrlSettings, loadSettings, sanitizeSettings, storeSettings, type FxToggle, type GameSettings, type QualityPref } from "./settings";
 import { collide, resetChunkProps } from "./world/props";
 import { biomeAt, getLairs, getWaypoints, getWorldSeed, heightAt, isSafe, SAFE_R, setWorldSeed, slopeAt } from "./world/terrain";
 
@@ -219,7 +219,7 @@ export class Game {
       this.quests.load(d.quests);
       this.discovered = new Set(d.discovered);
       this.bossesDefeated = new Set(d.bossesDefeated);
-      if (d.settings && !new URLSearchParams(window.location.search).get("quality")) this.settings = sanitizeSettings(d.settings);
+      if (d.settings) this.settings = applyUrlSettings(sanitizeSettings(d.settings));
       this.monsters = [];
       this.mode = "playing";
       this.toast("Jornada retomada", "#9fd8ff");
@@ -258,7 +258,15 @@ export class Game {
   }
 
   setQuality(quality: QualityPref) {
-    this.settings = { ...this.settings, quality };
+    this.updateSettings({ quality });
+  }
+
+  setFxToggle(key: FxToggle, on: boolean) {
+    this.updateSettings({ [key]: on });
+  }
+
+  private updateSettings(next: Partial<GameSettings>) {
+    this.settings = { ...this.settings, ...next };
     storeSettings(this.settings);
     this.save();
     this.notify();
@@ -1265,6 +1273,10 @@ export interface GameSnapshot {
   heading: number;
   seed: number;
   quality: QualityPref;
+  outlines: boolean;
+  motionBlur: boolean;
+  volumetric: boolean;
+  reflections: boolean;
   discovered: string[];
   bossesDefeated: string[];
   toasts: Toast[];
@@ -1324,6 +1336,10 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
     heading: g.camYaw,
     seed: g.seed,
     quality: g.settings.quality,
+    outlines: g.settings.outlines,
+    motionBlur: g.settings.motionBlur,
+    volumetric: g.settings.volumetric,
+    reflections: g.settings.reflections,
     discovered: [...g.discovered],
     bossesDefeated: [...g.bossesDefeated],
     toasts: [...g.toasts],

@@ -10,8 +10,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 600,
     rolldownOptions: {
       output: {
+        // Post-processing passes and the water Reflector stay out of the shared three chunk: they load only with Médio/Alto.
         codeSplitting: {
-          groups: [{ name: "three", test: /node_modules[\\/]three[\\/]/, priority: 20 }],
+          groups: [{ name: "three", test: /node_modules[\\/]three[\\/](?!examples[\\/]jsm[\\/](postprocessing|shaders|objects)[\\/])/, priority: 20 }],
         },
       },
     },
