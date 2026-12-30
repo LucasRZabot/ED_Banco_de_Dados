@@ -214,7 +214,7 @@ class CompositePass extends Pass {
               occ += max(dot(n, v / max(len, 1e-3)) - 0.12, 0.0) * (1.0 - smoothstep(radius * 0.6, radius * 1.6, len));
             }
             occ /= 8.0;
-            col *= 1.0 - clamp(occ * 1.6, 0.0, 0.55) * ao * (1.0 - smoothstep(55.0, 90.0, dist));
+            col *= 1.0 - clamp(occ * 1.2, 0.0, 0.35) * ao * (1.0 - smoothstep(55.0, 90.0, dist));
           }
           #endif
 
