@@ -48,11 +48,14 @@ export function ClassSelect() {
   const game = useGame();
   const classes = useMemo(() => listSelectableClasses(), []);
   const [index, setIndex] = useState(1);
-  const save = useMemo(() => Game.hasSave(), []);
+  const [slots, setSlots] = useState(() => Game.listSlots());
+  const [slot, setSlot] = useState(1);
+  const [picking, setPicking] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const selected = classes[index];
   const compact = typeof window !== "undefined" && window.innerHeight < 480;
   const cardW = compact ? 168 : 220;
+  const current = slots[slot - 1];
 
   useEffect(() => {
     const el = scroller.current?.children[1] as HTMLElement | undefined;
@@ -131,7 +134,36 @@ export function ClassSelect() {
       </div>
 
       <div className="flex w-full max-w-xl flex-col items-center gap-2 pb-[max(8px,env(safe-area-inset-bottom))]">
-        {!compact && (
+        <div className="grid w-full grid-cols-3 gap-2" data-testid="save-slots">
+          {slots.map((info, i) => {
+            const n = i + 1;
+            const active = slot === n;
+            return (
+              <button
+                key={n}
+                data-testid={`slot-${n}`}
+                onClick={() => {
+                  setSlot(n);
+                  setPicking(false);
+                }}
+                className={`glass rounded-2xl px-2 py-2 text-left ${active ? "ring-2 ring-sky-200" : ""}`}
+              >
+                <div className="text-[10px] font-black text-white/80 text-outline">SLOT {n}</div>
+                {info ? (
+                  <>
+                    <div className="truncate text-[12px] font-black text-white text-outline">{getClass(info.classId).name}</div>
+                    <div className="text-[11px] font-bold text-white/90 text-outline">
+                      Nv {info.level} · E{info.prestige}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-[12px] font-bold text-white/80 text-outline">Vazio</div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {!compact && picking && (
           <div className="glass grid w-full grid-cols-7 gap-1 rounded-2xl px-3 py-2">
             {ATTRIBUTES.map((k) => (
               <div key={k} className="text-center">
@@ -146,19 +178,47 @@ export function ClassSelect() {
             ))}
           </div>
         )}
-        <div className="flex items-center gap-2">
-          {save && (
-            <button className="glass rounded-full px-4 py-2 text-sm font-extrabold text-white text-outline" onClick={() => game.continueSave()}>
-              Continuar ({getClass(save.classId).name} Nv {save.level})
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {current && !picking && (
+            <button
+              data-testid="continue-slot"
+              className="glass rounded-full px-4 py-2 text-sm font-extrabold text-white text-outline"
+              onClick={() => game.continueSave(slot)}
+            >
+              Continuar
             </button>
           )}
-          <button
-            data-testid="start"
-            className="pill-blue px-7 py-2.5 text-base tracking-wide active:scale-95"
-            onClick={() => game.chooseClass(selected.id)}
-          >
-            TORNAR-SE {selected.title}
-          </button>
+          {!picking && (
+            <button
+              data-testid="new-game"
+              className="pill-blue px-5 py-2 text-sm tracking-wide active:scale-95"
+              onClick={() => setPicking(true)}
+            >
+              Novo Jogo
+            </button>
+          )}
+          {picking && (
+            <button
+              data-testid="start"
+              className="pill-blue px-7 py-2.5 text-base tracking-wide active:scale-95"
+              onClick={() => game.chooseClass(selected.id, slot)}
+            >
+              TORNAR-SE {selected.title}
+            </button>
+          )}
+          {current && (
+            <button
+              data-testid="delete-slot"
+              className="rounded-full bg-rose-500/70 px-4 py-2 text-sm font-extrabold text-white ring-1 ring-white/60"
+              onClick={() => {
+                Game.deleteSlot(slot);
+                setSlots(Game.listSlots());
+                setPicking(false);
+              }}
+            >
+              Apagar Slot
+            </button>
+          )}
         </div>
       </div>
     </div>

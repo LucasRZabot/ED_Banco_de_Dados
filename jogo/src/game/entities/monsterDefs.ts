@@ -259,3 +259,25 @@ export const WILD_DRAGONS = ["dragaoNevado", "dragaoRubro"] as const;
 export const monsterHp = (d: MonsterDef, level: number) => Math.round(d.baseHp + d.hpPerLevel * (level - d.levels[0]));
 export const monsterDamage = (d: MonsterDef, level: number) =>
   Math.round(d.baseDamage + d.damagePerLevel * (level - d.levels[0]));
+
+export {
+  monsterPowerScale,
+  playerThreat,
+  scaledSpawnChance,
+  MONSTER_SCALE_CAP,
+} from "../balance";
+
+/**
+ * Scaled-spawn formula (common monsters only):
+ *
+ *   effectiveScale = min(10, 1 + (prestige - 1) * 1.5 + max(0, playerLevel - 20) * 0.012)
+ *
+ * A fraction of spawns outside the calm ring (see `scaledSpawnChance`) receive this
+ * multiplier on HP and damage, and their level is pulled toward the player's level.
+ * Unscaled spawns keep the biome / distance table so low-level monsters stay in the
+ * same area. Common monsters are no longer capped at level 25.
+ */
+export function scaledMonsterLevel(baseLevel: number, playerLevel: number, prestige: number): number {
+  const pulled = Math.round(baseLevel + (playerLevel - baseLevel) * 0.65 + (prestige - 1) * 8);
+  return Math.max(baseLevel, pulled);
+}

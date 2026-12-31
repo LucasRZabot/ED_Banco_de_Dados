@@ -9,8 +9,13 @@ import {
   DRAGON_MIN_PLAYER_LEVEL,
   DRAGON_SECOND_DIST,
   densityAt,
+  MAX_LEVEL,
+  monsterPowerScale,
   OVERLEVEL_MAX,
   packSize,
+  prestigeXpMult,
+  respecCost,
+  scaledSpawnChance,
   SPAWN_INTERVAL,
   XP_GAIN_MULT,
 } from "./balance";
@@ -20,7 +25,7 @@ import { Emitter } from "./core/events";
 import { Input } from "./core/input";
 import { approach, chance, clamp, damp, pickWeighted, rand, randInt, uid } from "./core/math";
 import { createMonster, GRAVITY, RNG, updateMonster } from "./entities/monsterAI";
-import { MONSTERS, WILD_DRAGONS } from "./entities/monsterDefs";
+import { MONSTERS, scaledMonsterLevel, WILD_DRAGONS } from "./entities/monsterDefs";
 import { Player } from "./entities/player";
 import type { FloatText, LootDrop, Monster, Npc, Particle, Projectile } from "./entities/types";
 import { Inventory, POTION_PRICE, sellPrice, type InventoryData } from "./inventory/inventory";
@@ -61,6 +66,7 @@ interface SaveData {
   classId: string;
   level: number;
   xp: number;
+  prestige?: number;
   attrPoints: number;
   allocated: Attributes;
   x: number;
@@ -72,8 +78,52 @@ interface SaveData {
   settings?: GameSettings;
 }
 
-const SAVE_KEY = "ether2050-save-v2-3d";
+export const SAVE_SLOTS = 3;
+const LEGACY_SAVE_KEY = "ether2050-save-v2-3d";
+const ACTIVE_SLOT_KEY = "ether2050-active-slot";
 const SEED_KEY = "ether2050-world-seed";
+const DASH_TIME = 0.22;
+const WARCRY_TIME = 5;
+const POISON_TIME = 8;
+
+export interface SlotSummary {
+  slot: number;
+  classId: string;
+  level: number;
+  prestige: number;
+}
+
+const slotKey = (slot: number) => `ether2050-save-slot-${slot}`;
+
+function clampSlot(slot: number) {
+  return Math.min(SAVE_SLOTS, Math.max(1, Math.floor(slot)));
+}
+
+function migrateLegacySave() {
+  try {
+    const legacy = localStorage.getItem(LEGACY_SAVE_KEY);
+    if (!legacy) return;
+    if (!localStorage.getItem(slotKey(1))) localStorage.setItem(slotKey(1), legacy);
+    localStorage.removeItem(LEGACY_SAVE_KEY);
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
+function readSlot(slot: number): SaveData | null {
+  migrateLegacySave();
+  try {
+    const raw = localStorage.getItem(slotKey(clampSlot(slot)));
+    if (!raw) return null;
+    return JSON.parse(raw) as SaveData;
+  } catch {
+    return null;
+  }
+}
+
+function prestigeOf(d: SaveData) {
+  return Number.isFinite(d.prestige) ? Math.max(1, Math.floor(d.prestige as number)) : 1;
+}
 const PLAYER_JUMP = 9.5;
 const WALK_DIV = 36;
 
@@ -135,6 +185,7 @@ export class Game {
   respawnAt = "acampamento";
   levelUpT = 0;
   seed = 1;
+  activeSlot = 1;
   /** Pointer lock / mouse look sensitivity multiplier. */
   lookSens = 1;
   settings: GameSettings = loadSettings();
@@ -148,6 +199,7 @@ export class Game {
   private version = 0;
   private notifyT = 0;
   private knockT = 0;
+  private dashHits = new Set<string>();
   private lookHoldT = 0;
   private moveIntent = false;
   private listeners = new Set<() => void>();
@@ -195,18 +247,36 @@ export class Game {
 
   // ---------------------------------------------------------------- lifecycle
 
+  static listSlots(): (SlotSummary | null)[] {
+    migrateLegacySave();
+    const out: (SlotSummary | null)[] = [];
+    for (let slot = 1; slot <= SAVE_SLOTS; slot++) {
+      const d = readSlot(slot);
+      out.push(d && hasClass(d.classId) ? { slot, classId: d.classId, level: d.level, prestige: prestigeOf(d) } : null);
+    }
+    return out;
+  }
+
   static hasSave(): { level: number; classId: string } | null {
+    const first = Game.listSlots().find((s) => s);
+    return first ? { level: first.level, classId: first.classId } : null;
+  }
+
+  static deleteSlot(slot: number) {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
-      const d = JSON.parse(raw) as SaveData;
-      return hasClass(d.classId) ? { level: d.level, classId: d.classId } : null;
+      localStorage.removeItem(slotKey(clampSlot(slot)));
     } catch {
-      return null;
+      /* ignore */
     }
   }
 
-  chooseClass(id: string) {
+  chooseClass(id: string, slot = this.activeSlot) {
+    this.activeSlot = clampSlot(slot);
+    try {
+      localStorage.setItem(ACTIVE_SLOT_KEY, String(this.activeSlot));
+    } catch {
+      /* ignore */
+    }
     this.inventory.load({ items: [], equipped: {}, coins: 25, potions: 3 });
     const cls = getClass(id);
     const starter = makeWeapon(cls.appearance.weapon, "comum", 1, starterName(cls.appearance.weapon));
@@ -215,8 +285,17 @@ export class Game {
     this.player.allocated = { forca: 0, destreza: 0, vigor: 0, estamina: 0, velocidade: 0, percepcao: 0, sorte: 0 };
     this.player.level = 1;
     this.player.xp = 0;
+    this.player.prestige = 1;
     this.player.attrPoints = 0;
+    this.player.skillCd = [0, 0];
+    this.player.warcryT = 0;
+    this.player.poisonT = 0;
+    this.player.shieldHp = 0;
+    this.player.dashT = 0;
     this.player.setClass(id, this.inventory);
+    this.discovered = new Set<string>(["acampamento"]);
+    this.bossesDefeated = new Set<string>();
+    this.bossCooldown = new Map();
     this.placeAtWaypoint("acampamento", 6);
     this.player.happyT = 1.5;
     this.monsters = [];
@@ -229,17 +308,29 @@ export class Game {
     this.notify();
   }
 
-  continueSave(): boolean {
+  continueSave(slot = this.activeSlot): boolean {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return false;
-      const d = JSON.parse(raw) as SaveData;
+      const chosen = clampSlot(slot);
+      const d = readSlot(chosen);
+      if (!d) return false;
+      this.activeSlot = chosen;
+      try {
+        localStorage.setItem(ACTIVE_SLOT_KEY, String(this.activeSlot));
+      } catch {
+        /* ignore */
+      }
       this.applySeed(urlSeed() ?? d.seed);
       this.inventory.load(d.inventory);
       this.player.allocated = addAttributes(emptyAttributes(), d.allocated ?? {});
-      this.player.level = d.level;
+      this.player.level = Math.min(MAX_LEVEL, Math.max(1, Math.floor(d.level)));
       this.player.xp = d.xp;
+      this.player.prestige = prestigeOf(d);
       this.player.attrPoints = Number.isFinite(d.attrPoints) ? Math.max(0, Math.floor(d.attrPoints)) : 0;
+      this.player.skillCd = [0, 0];
+      this.player.warcryT = 0;
+      this.player.poisonT = 0;
+      this.player.shieldHp = 0;
+      this.player.dashT = 0;
       this.player.setClass(d.classId, this.inventory);
       this.player.x = d.x;
       this.player.z = d.z;
@@ -271,6 +362,7 @@ export class Game {
       classId: p.classId,
       level: p.level,
       xp: p.xp,
+      prestige: p.prestige,
       attrPoints: p.attrPoints,
       allocated: p.allocated,
       x: p.dead ? wp.x : p.x,
@@ -282,7 +374,7 @@ export class Game {
       settings: this.settings,
     };
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(d));
+      localStorage.setItem(slotKey(this.activeSlot), JSON.stringify(d));
     } catch {
       /* storage may be unavailable (private mode) */
     }
@@ -412,6 +504,10 @@ export class Game {
     p.hurtT = Math.max(0, p.hurtT - dt);
     p.slowT = Math.max(0, p.slowT - dt);
     p.potionCd = Math.max(0, p.potionCd - dt);
+    p.skillCd[0] = Math.max(0, p.skillCd[0] - dt);
+    p.skillCd[1] = Math.max(0, p.skillCd[1] - dt);
+    p.warcryT = Math.max(0, p.warcryT - dt);
+    p.poisonT = Math.max(0, p.poisonT - dt);
     p.happyT = Math.max(0, p.happyT - dt);
     this.knockT = Math.max(0, this.knockT - dt);
     this.gooT = Math.max(0, this.gooT - dt);
@@ -444,7 +540,13 @@ export class Game {
     const slowMult = (p.slowT > 0 ? 0.5 : 1) * wet;
     const speed = (s.speed / WALK_DIV) * slowMult;
 
-    if (p.rolling) {
+    if (p.dashT > 0) {
+      p.dashT -= dt;
+      p.vx = Math.sin(p.yaw) * speed * 3.4;
+      p.vz = Math.cos(p.yaw) * speed * 3.4;
+      this.dashHit();
+      if (Math.random() < 0.6) this.burst(p.x, p.y + 0.4, p.z, "#8b7cf6", 1, 2, "spark");
+    } else if (p.rolling) {
       p.rollT -= dt;
       p.vx = Math.sin(p.yaw) * speed * 2.1;
       p.vz = Math.cos(p.yaw) * speed * 2.1;
@@ -467,6 +569,8 @@ export class Game {
       if (inp.consume("roll")) this.tryRoll(p.yaw);
       if ((inp.consume("attack") || inp.isHeld("attack")) && !p.attacking) this.tryAttack([fx, fz]);
     }
+    if (inp.consume("skill1")) this.trySkill(0);
+    if (inp.consume("skill2")) this.trySkill(1);
     if (inp.consume("potion")) this.usePotion();
     if (inp.consume("interact")) this.interact();
 
@@ -570,12 +674,170 @@ export class Game {
     this.audio.attack(p.cls.appearance.weapon);
   }
 
+  private trySkill(index: 0 | 1) {
+    const p = this.player;
+    if (p.dead || p.classId === "aldeao") return;
+    const skill = p.cls.skills[index];
+    if (p.skillCd[index] > 0) return;
+    if (p.stamina < skill.staminaCost || p.mana < skill.manaCost) {
+      if (skill.manaCost && p.mana < skill.manaCost) this.floatText(p.x, p.y + 2.4, p.z, "SEM MANA", "#8fd0ff", 16);
+      return;
+    }
+    p.stamina -= skill.staminaCost;
+    p.mana -= skill.manaCost;
+    if (skill.staminaCost) p.staminaDelay = 0.5;
+    p.skillCd[index] = skill.cooldown;
+    this.castSkill(skill.id);
+    this.toast(skill.name, p.cls.accent);
+  }
+
+  private castSkill(id: string) {
+    const p = this.player;
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
+    if (id === "giro") {
+      const { amount, crit } = this.rollDamage(1.15);
+      let hits = 0;
+      for (const m of this.monsters) {
+        if (m.dead) continue;
+        const d = Math.hypot(m.x - p.x, m.z - p.z);
+        if (d - m.radius > 4.2) continue;
+        const nx = d < 0.001 ? fx : (m.x - p.x) / d;
+        const nz = d < 0.001 ? fz : (m.z - p.z) / d;
+        this.damageMonster(m, amount, crit, nx, nz, 280);
+        hits++;
+      }
+      this.burst(p.x, p.y + 1, p.z, "#ef5b5b", 18, 7, "spark");
+      this.burst(p.x, p.y + 0.1, p.z, "#ffd0d0", 1, 0, "ring");
+      if (hits) this.shake(7);
+      return;
+    }
+    if (id === "grito") {
+      p.warcryT = WARCRY_TIME;
+      this.burst(p.x, p.y + 1.4, p.z, "#ffd76a", 20, 5, "spark");
+      return;
+    }
+    if (id === "investida") {
+      p.dashT = DASH_TIME;
+      p.invulnT = Math.max(p.invulnT, DASH_TIME);
+      p.attackT = -1;
+      this.dashHits.clear();
+      this.dashHit();
+      return;
+    }
+    if (id === "veneno") {
+      p.poisonT = POISON_TIME;
+      this.burst(p.x, p.y + 1.1, p.z, "#7dff6a", 16, 4, "spark");
+      return;
+    }
+    if (id === "fogo") {
+      const { amount, crit } = this.rollDamage(1.45);
+      const speed = 22;
+      this.projectiles.push({
+        id: uid("p"),
+        owner: "player",
+        kind: "fireball",
+        x: p.x + fx * 0.9,
+        y: p.y + 1.35,
+        z: p.z + fz * 0.9,
+        vx: fx * speed,
+        vy: 0.4,
+        vz: fz * speed,
+        radius: 0.55,
+        color: "#ff7a2f",
+        damage: amount,
+        crit,
+        pierce: 0,
+        gravity: 2,
+        life: 1.6,
+        knockback: 240,
+        hit: new Set(),
+        splash: 3.4,
+      });
+      this.burst(p.x + fx, p.y + 1.35, p.z + fz, "#ff7a2f", 8, 3, "spark");
+      return;
+    }
+    if (id === "escudo") {
+      p.shieldHp = Math.round(p.stats.maxMana * 1.4 + p.mana * 0.4);
+      this.burst(p.x, p.y + 1.1, p.z, "#6cc8ff", 18, 4, "spark");
+      return;
+    }
+    if (id === "chuva") {
+      const { amount, crit } = this.rollDamage(0.7);
+      for (let i = 0; i < 8; i++) {
+        const spread = (i - 3.5) * 0.09;
+        const yaw = p.yaw + spread;
+        const sx = Math.sin(yaw);
+        const sz = Math.cos(yaw);
+        this.projectiles.push({
+          id: uid("p"),
+          owner: "player",
+          kind: "arrow",
+          x: p.x + sx * 0.8,
+          y: p.y + 1.5,
+          z: p.z + sz * 0.8,
+          vx: sx * 28,
+          vy: 6.5,
+          vz: sz * 28,
+          radius: 0.28,
+          color: "#8b5a2b",
+          damage: amount,
+          crit,
+          pierce: 0,
+          gravity: 14,
+          life: 1.4,
+          knockback: 120,
+          hit: new Set(),
+        });
+      }
+      return;
+    }
+    if (id === "carregado") {
+      const { amount, crit } = this.rollDamage(2.2);
+      this.projectiles.push({
+        id: uid("p"),
+        owner: "player",
+        kind: "arrow",
+        x: p.x + fx * 0.9,
+        y: p.y + 1.35,
+        z: p.z + fz * 0.9,
+        vx: fx * 36,
+        vy: 0.6,
+        vz: fz * 36,
+        radius: 0.32,
+        color: "#c9a227",
+        damage: amount,
+        crit,
+        pierce: 1,
+        gravity: 4,
+        life: 1.8,
+        knockback: 520,
+        hit: new Set(),
+      });
+    }
+  }
+
+  private dashHit() {
+    const p = this.player;
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
+    const { amount, crit } = this.rollDamage(1.25);
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      const d = Math.hypot(m.x - p.x, m.z - p.z);
+      if (d - m.radius > 1.6 || this.dashHits.has(m.id)) continue;
+      this.dashHits.add(m.id);
+      this.damageMonster(m, amount, crit, fx, fz, 220);
+    }
+  }
+
   private rollDamage(mult = 1) {
     const p = this.player;
     const weapon = this.inventory.equipped.weapon;
     const weaponMult = weapon && weapon.weaponType === p.cls.appearance.weapon ? weapon.damageMult ?? 1 : 1;
     const crit = Math.random() < p.stats.critChance;
-    const base = p.baseDamage(weaponMult) * rand(0.9, 1.1) * mult;
+    const poison = p.poisonT > 0 ? 1.4 : 1;
+    const base = p.baseDamage(weaponMult) * rand(0.9, 1.1) * mult * poison;
     return { amount: Math.max(1, Math.round(crit ? base * p.stats.critMult : base)), crit };
   }
 
@@ -725,7 +987,7 @@ export class Game {
   }
 
   grantXp(xp: number) {
-    const gained = this.player.gainXp(xp, this.inventory);
+    const gained = this.player.gainXp(Math.round(xp * prestigeXpMult(this.player.prestige)), this.inventory);
     if (gained) {
       this.levelUpT = 2.6;
       this.events.emit("levelUp", this.player.level);
@@ -734,6 +996,7 @@ export class Game {
       this.burst(p.x, p.y + 1, p.z, "#ffd76a", 36, 7, "spark");
       this.burst(p.x, p.y + 0.1, p.z, "#ffe9a8", 1, 0, "ring");
       this.toast(`NÍVEL ${p.level}! ${pointsLabel(gained * POINTS_PER_LEVEL)}`, "#ffd76a");
+      if (p.level >= MAX_LEVEL) this.toast("Nível máximo! Abra o Perfil para PRESTÍGIO.", "#ffd76a");
       this.save();
     }
   }
@@ -742,7 +1005,19 @@ export class Game {
   damagePlayer(amount: number, sx: number, sz: number, opts: { slow?: boolean } = {}): boolean {
     const p = this.player;
     if (p.dead || p.invulnT > 0 || p.rolling || this.mode !== "playing") return false;
-    const dmg = Math.max(1, Math.round(amount * (1 - p.stats.defense) * (p.cls.perks.damageTaken ?? 1) * rand(0.9, 1.1)));
+    const warcry = p.warcryT > 0 ? 0.55 : 1;
+    let dmg = Math.max(1, Math.round(amount * (1 - p.stats.defense) * (p.cls.perks.damageTaken ?? 1) * warcry * rand(0.9, 1.1)));
+    if (p.shieldHp > 0) {
+      const absorbed = Math.min(p.shieldHp, dmg);
+      p.shieldHp -= absorbed;
+      dmg -= absorbed;
+      this.floatText(p.x, p.y + p.height + 0.8, p.z, `ESCUDO ${absorbed}`, "#8fd0ff", 16);
+      if (dmg <= 0) {
+        p.hurtT = 0.2;
+        this.burst(p.x, p.y + 1.2, p.z, "#6cc8ff", 8, 4, "spark");
+        return true;
+      }
+    }
     p.hp -= dmg;
     p.hurtT = 0.35;
     p.invulnT = 0.55;
@@ -844,13 +1119,19 @@ export class Game {
     const kind = pickWeighted(table);
     const def = MONSTERS[kind];
     const d = Math.hypot(x, z);
-    const level = clamp(levelAtDistance(d) + randInt(-1, 1), def.levels[0], def.levels[1] + OVERLEVEL_MAX);
+    const distLevel = levelAtDistance(d);
+    const cap = Math.max(def.levels[1] + OVERLEVEL_MAX, distLevel + OVERLEVEL_MAX, 80);
+    const level = clamp(distLevel + randInt(-1, 1), def.levels[0], cap);
     const pack = packSize(d, def.ai === "heavy", Math.random);
     const count = Math.min(maxNear - near, kind === "slime" && pack === 1 && chance(0.35) ? 2 : pack);
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
       const r = i === 0 ? 0 : rand(2, 3.5);
-      const m = createMonster(kind, x + Math.sin(a) * r, z + Math.cos(a) * r, clamp(level + randInt(-1, 0), def.levels[0], level));
+      const baseLv = clamp(level + randInt(-1, 0), def.levels[0], level);
+      const scaled = chance(scaledSpawnChance(d, p.level, p.prestige));
+      const spawnLv = scaled ? scaledMonsterLevel(baseLv, p.level, p.prestige) : baseLv;
+      const power = scaled ? monsterPowerScale(p.level, p.prestige) : 1;
+      const m = createMonster(kind, x + Math.sin(a) * r, z + Math.cos(a) * r, spawnLv, 0, power);
       m.yaw = Math.atan2(p.x - m.x, p.z - m.z) + rand(-0.8, 0.8);
       this.monsters.push(m);
     }
@@ -946,11 +1227,12 @@ export class Game {
       const ground = heightAt(pr.x, pr.z);
       if (pr.y <= ground) {
         pr.life = 0;
-        this.burst(pr.x, ground + 0.1, pr.z, pr.kind === "fire" ? "#ff7a2f" : pr.color, 8, 5, "circle");
+        this.burst(pr.x, ground + 0.1, pr.z, pr.kind === "fire" || pr.kind === "fireball" ? "#ff7a2f" : pr.color, 8, 5, "circle");
         if (pr.kind === "fire") {
           this.burst(pr.x, ground + 0.1, pr.z, "#ffb347", 1, 0, "ring");
           if (Math.hypot(pr.x - p.x, pr.z - p.z) < 2.6 && p.y < ground + 1.4) this.damagePlayer(pr.damage, pr.x, pr.z);
         }
+        if (pr.kind === "fireball") this.explodeFireball(pr);
         continue;
       }
       if (pr.owner === "player") {
@@ -961,6 +1243,11 @@ export class Game {
           pr.hit.add(m.id);
           const sp = Math.hypot(pr.vx, pr.vz) || 1;
           this.damageMonster(m, pr.damage, pr.crit, pr.vx / sp, pr.vz / sp, pr.knockback);
+          if (pr.kind === "fireball") {
+            this.explodeFireball(pr);
+            pr.life = 0;
+            break;
+          }
           if (pr.hit.size > pr.pierce) {
             pr.life = 0;
             break;
@@ -977,6 +1264,21 @@ export class Game {
       }
     }
     this.projectiles = this.projectiles.filter((pr) => pr.life > 0);
+  }
+
+  private explodeFireball(pr: Projectile) {
+    const radius = pr.splash ?? 3.2;
+    this.burst(pr.x, pr.y, pr.z, "#ff7a2f", 22, 8, "spark");
+    this.burst(pr.x, pr.y, pr.z, "#ffb347", 1, 0, "ring");
+    this.shake(8);
+    for (const m of this.monsters) {
+      if (m.dead || pr.hit.has(m.id)) continue;
+      const d = Math.hypot(m.x - pr.x, m.z - pr.z);
+      if (d > radius + m.radius) continue;
+      const nx = d < 0.001 ? 0 : (m.x - pr.x) / d;
+      const nz = d < 0.001 ? 1 : (m.z - pr.z) / d;
+      this.damageMonster(m, Math.round(pr.damage * 0.7), pr.crit, nx, nz, pr.knockback);
+    }
   }
 
   // ---------------------------------------------------------------- loot
@@ -1178,6 +1480,41 @@ export class Game {
     if (this.player.allocate(key, this.inventory)) this.notify();
   }
 
+  respecAttributes(): boolean {
+    const p = this.player;
+    const spent = p.allocatedTotal();
+    if (spent <= 0) {
+      this.toast("Nenhum atributo para resetar", "#ffd0d0");
+      return false;
+    }
+    const cost = respecCost(spent, p.level, p.prestige);
+    if (this.inventory.coins < cost) {
+      this.toast(`Moedas insuficientes (${formatMoney(cost)})`, "#ff8a8a");
+      return false;
+    }
+    this.inventory.coins -= cost;
+    p.respec(this.inventory);
+    this.toast(`Atributos resetados (−${formatMoney(cost)})`, "#9fd8ff");
+    this.save();
+    this.notify();
+    return true;
+  }
+
+  advancePrestige(): boolean {
+    if (!this.player.advancePrestige(this.inventory)) return false;
+    const p = this.player;
+    this.burst(p.x, p.y + 1, p.z, "#ffd76a", 48, 8, "spark");
+    this.toast(`ESTÁGIO ${p.prestige}! Bônus permanente ativo.`, "#ffd76a");
+    this.save();
+    this.notify();
+    return true;
+  }
+
+  respecPrice() {
+    const p = this.player;
+    return respecCost(p.allocatedTotal(), p.level, p.prestige);
+  }
+
   claimQuest(id: string) {
     const def = this.quests.claim(id);
     if (!def) return;
@@ -1364,8 +1701,12 @@ export interface GameSnapshot {
   accent: string;
   usesMana: boolean;
   level: number;
+  prestige: number;
   xp: number;
   xpNext: number;
+  canPrestige: boolean;
+  respecCost: number;
+  skills: [{ name: string; cd: number; max: number }, { name: string; cd: number; max: number }];
   hp: number;
   maxHp: number;
   stamina: number;
@@ -1428,8 +1769,15 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
     accent: p.cls.accent,
     usesMana: p.cls.usesMana,
     level: p.level,
+    prestige: p.prestige,
     xp: p.xp,
-    xpNext: p.xpNext,
+    xpNext: p.level >= MAX_LEVEL ? 1 : p.xpNext,
+    canPrestige: p.level >= MAX_LEVEL,
+    respecCost: respecCost(p.allocatedTotal(), p.level, p.prestige),
+    skills: [
+      { name: p.cls.skills[0].name, cd: p.cls.skills[0].cooldown > 0 ? p.skillCd[0] / p.cls.skills[0].cooldown : 0, max: p.cls.skills[0].cooldown },
+      { name: p.cls.skills[1].name, cd: p.cls.skills[1].cooldown > 0 ? p.skillCd[1] / p.cls.skills[1].cooldown : 0, max: p.cls.skills[1].cooldown },
+    ],
     hp: Math.ceil(p.hp),
     maxHp: p.stats.maxHp,
     stamina: p.stamina,

@@ -24,6 +24,10 @@ export const VILLAGER: ClassDef = {
     manaCost: 0,
     knockback: 160,
   },
+  skills: [
+    { id: "none1", name: "—", cooldown: 1, manaCost: 0, staminaCost: 0, description: "" },
+    { id: "none2", name: "—", cooldown: 1, manaCost: 0, staminaCost: 0, description: "" },
+  ],
   appearance: {
     skin: SKIN,
     hair: "#1d1a1a",
@@ -60,6 +64,24 @@ const classes: ClassDef[] = [
       manaCost: 0,
       knockback: 140,
     },
+    skills: [
+      {
+        id: "investida",
+        name: "Investida Sombria",
+        cooldown: 5,
+        manaCost: 0,
+        staminaCost: 16,
+        description: "Dash rápido para frente causando dano.",
+      },
+      {
+        id: "veneno",
+        name: "Lâmina Envenenada",
+        cooldown: 12,
+        manaCost: 0,
+        staminaCost: 10,
+        description: "Próximos ataques causam dano extra por um tempo.",
+      },
+    ],
     appearance: {
       skin: SKIN,
       hood: "#26262c",
@@ -95,6 +117,24 @@ const classes: ClassDef[] = [
       manaCost: 0,
       knockback: 260,
     },
+    skills: [
+      {
+        id: "giro",
+        name: "Giro de Espada",
+        cooldown: 6,
+        manaCost: 0,
+        staminaCost: 18,
+        description: "Dano em área 360° ao redor do guerreiro.",
+      },
+      {
+        id: "grito",
+        name: "Grito de Guerra",
+        cooldown: 14,
+        manaCost: 0,
+        staminaCost: 12,
+        description: "Reduz o dano recebido por 5 segundos.",
+      },
+    ],
     appearance: {
       skin: SKIN,
       hair: "#3a2418",
@@ -133,6 +173,24 @@ const classes: ClassDef[] = [
       knockback: 180,
       projectile: { kind: "orb", speed: 640, radius: 13, color: "#6cc8ff", pierce: 2, gravity: 0 },
     },
+    skills: [
+      {
+        id: "fogo",
+        name: "Bola de Fogo",
+        cooldown: 7,
+        manaCost: 18,
+        staminaCost: 0,
+        description: "Projétil explosivo que causa dano em área.",
+      },
+      {
+        id: "escudo",
+        name: "Escudo Arcano",
+        cooldown: 16,
+        manaCost: 20,
+        staminaCost: 0,
+        description: "Absorve dano usando Mana.",
+      },
+    ],
     appearance: {
       skin: SKIN,
       hair: "#e9e9ef",
@@ -171,6 +229,24 @@ const classes: ClassDef[] = [
       knockback: 150,
       projectile: { kind: "arrow", speed: 980, radius: 6, color: "#8b5a2b", pierce: 1, gravity: 260 },
     },
+    skills: [
+      {
+        id: "chuva",
+        name: "Chuva de Flechas",
+        cooldown: 8,
+        manaCost: 0,
+        staminaCost: 16,
+        description: "Dano em área à frente do arqueiro.",
+      },
+      {
+        id: "carregado",
+        name: "Tiro Carregado",
+        cooldown: 6,
+        manaCost: 0,
+        staminaCost: 14,
+        description: "Flecha de alto dano e forte empurrão.",
+      },
+    ],
     appearance: {
       skin: SKIN,
       hood: "#2f8f4e",

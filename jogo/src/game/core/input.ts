@@ -1,4 +1,4 @@
-export type Action = "attack" | "roll" | "jump" | "potion" | "interact";
+export type Action = "attack" | "roll" | "jump" | "potion" | "interact" | "skill1" | "skill2";
 export type UiShortcut = "profile" | "inventory" | "quests" | "map" | "options" | "close";
 
 const KEY_ACTIONS: Record<string, Action> = {
@@ -11,6 +11,10 @@ const KEY_ACTIONS: Record<string, Action> = {
   KeyH: "potion",
   KeyE: "interact",
   KeyF: "interact",
+  Digit1: "skill1",
+  Digit2: "skill2",
+  Numpad1: "skill1",
+  Numpad2: "skill2",
 };
 
 const KEY_UI: Record<string, UiShortcut> = {

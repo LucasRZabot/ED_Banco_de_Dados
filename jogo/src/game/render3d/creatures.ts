@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { G, group, MaterialBag, METAL, mesh, type Figure, type FigurePose } from "./figure";
+import { bakeRig, G, group, MaterialBag, METAL, mesh, type Figure, type FigurePose } from "./figure";
 import { addJellyFresnel, RENDER } from "./shaders";
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -86,6 +86,7 @@ export function buildSlime(king: boolean): Figure {
   }
   const size = king ? 3 : 1;
   root.scale.setScalar(size);
+  bakeRig(root, bag, new Set<THREE.Object3D>([body, nucleus, ...bubbles]));
 
   return {
     root,
@@ -160,6 +161,7 @@ export function buildWolf(): Figure {
     body.add(leg);
     legs.push(leg);
   }
+  bakeRig(root, bag, new Set<THREE.Object3D>([jaw]));
 
   return {
     root,
@@ -241,6 +243,7 @@ export function buildGolem(): Figure {
     torso.add(arm);
     arms.push(arm);
   }
+  bakeRig(root, bag, new Set<THREE.Object3D>());
 
   return {
     root,
@@ -385,6 +388,7 @@ export function buildDragon(look: DragonLook = DRAGON_LOOKS.dragao): Figure {
     legs.push(leg);
   }
   root.scale.setScalar(scale);
+  bakeRig(root, bag, new Set<THREE.Object3D>([jaw]));
 
   return {
     root,

@@ -15,10 +15,11 @@ export const AGGRO = 1 / 24;
 
 const tmp = { x: 0, z: 0 };
 
-export function createMonster(kind: string, x: number, z: number, level: number, lift = 0): Monster {
+export function createMonster(kind: string, x: number, z: number, level: number, lift = 0, powerScale = 1): Monster {
   const def = MONSTERS[kind];
   const diff = difficultyAt(Math.hypot(x, z), def.boss);
-  const hp = Math.round(monsterHp(def, level) * diff.hp);
+  const scale = Math.max(1, powerScale);
+  const hp = Math.round(monsterHp(def, level) * diff.hp * scale);
   const radius = Math.max(0.38, (def.w * SZ) / 2);
   const y = heightAt(x, z) + lift;
   return {
@@ -27,7 +28,7 @@ export function createMonster(kind: string, x: number, z: number, level: number,
     level,
     hp,
     maxHp: hp,
-    damage: Math.round(monsterDamage(def, level) * diff.damage),
+    damage: Math.round(monsterDamage(def, level) * diff.damage * scale),
     aggroMult: diff.aggro,
     cooldownMult: diff.cooldown,
     x,
