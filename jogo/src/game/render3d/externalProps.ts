@@ -9,12 +9,11 @@ interface ExtSet {
   near: boolean;
 }
 
-const CAPS: Partial<Record<ModelId, number>> = { pine: 700 };
 const DEFAULT_CAP = 260;
 
 /**
- * Instanced sets for the CC0 props (barrels, crates, pine). Up close they use the tier's variant, far away the coarse
- * flat LOD; a model that is still loading reports false from `push` so World3D can draw its procedural stand-in.
+ * Instanced sets for the CC0 props (barrels, crates). Light tiers use the flat mesh up close and the coarse far LOD;
+ * Médio/Alto use the PBR mesh at every distance. A model that is still loading reports false from `push`.
  */
 export class ExternalProps {
   readonly group = new THREE.Group();
@@ -32,7 +31,8 @@ export class ExternalProps {
 
 
   private variant(id: ModelId, near: boolean): ModelVariant | null {
-    const v: ModelVariant = near ? nearVariant(this.level) : "far";
+    // Far props on Médio/Alto keep the PBR mesh; the flat far LOD is only for the light tiers.
+    const v: ModelVariant = this.level > 0 ? "pbr" : near ? nearVariant(this.level) : "far";
     return hasVariant(id, v) ? v : null;
   }
 
@@ -48,7 +48,7 @@ export class ExternalProps {
       });
       return null;
     }
-    const cap = CAPS[id] ?? DEFAULT_CAP;
+    const cap = DEFAULT_CAP;
     const meshes = parts.map((part) => {
       const m = new THREE.InstancedMesh(part.geometry, part.material, cap);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

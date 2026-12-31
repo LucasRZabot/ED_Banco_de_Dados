@@ -3,18 +3,20 @@
 // Each model becomes up to three files, loaded on demand by the game:
 //   <id>.flat.glb  simplified mesh, one palette colour per face, no textures (Auto/Baixo)
 //   <id>.far.glb   coarser flat mesh for distant instances (props only)
-//   <id>.pbr.glb   simplified mesh with 256px WebP base colour/normal/ORM textures (Médio/Alto)
+//   <id>.pbr.glb   simplified mesh with 512px WebP base colour/normal/ORM textures (Médio/Alto)
+// Environment models (trees, rocks) go to public/models/env/ as three PBR LODs, loaded on demand by Médio/Alto.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Document, Logger, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
-import { dedup, meshopt, prune, simplify, textureCompress, transformMesh, weld, clearNodeTransform } from "@gltf-transform/functions";
+import { clearNodeTransform, dedup, flatten, meshopt, prune, simplify, textureCompress, transformMesh, weld } from "@gltf-transform/functions";
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(here, "../src/assets/models");
+const ENV_OUT = path.join(here, "../public/models/env");
 const BASE_URL = "https://raw.githubusercontent.com/ChrisWu132/real-3d-models/glb/glb/";
 const srcArg = process.argv.indexOf("--src");
 const SRC = srcArg > 0 ? process.argv[srcArg + 1] : null;
@@ -31,12 +33,22 @@ const MODELS = [
   { id: "crate", src: "wooden_crate_01", tris: 1200, far: 60 },
   { id: "crate_long", src: "wooden_crate_02", tris: 1200, far: 60 },
   { id: "chest", src: "treasure_chest", tris: 2000 },
-  { id: "pine", src: "pine_tree", tris: 1600, pbrOnly: true },
   { id: "saber", src: "wooden_handle_saber", tris: 1200, weapon: { grip: -0.05, scale: 1.25 } },
   { id: "katana", src: "antique_katana_01", tris: 1200, weapon: { grip: -0.15, scale: 1.15 } },
   { id: "estoc", src: "antique_estoc", tris: 1500, weapon: { grip: -0.1, scale: 0.88 } },
   { id: "dagger", src: "ornate_medieval_dagger", tris: 1200, weapon: { grip: -0.045, scale: 1.5, dropSideX: 0.03 } },
   { id: "hammer", src: "ornate_war_hammer", tris: 1500, weapon: { grip: -0.06, scale: 1.3 } },
+];
+
+/**
+ * Realistic trees and rocks for Médio/Alto. Source bounds are ~2 m; `height` or `width` scales them to the procedural
+ * props they replace (oak ~4.7 m, pine ~6 m, boulders ~2 m). Each LOD is a separate GLB: lod0 near, lod2 far.
+ */
+const ENV = [
+  { id: "oak", src: "tree_small_02", height: 4.7, lods: [2200, 700, 220] },
+  { id: "pine", src: "pine_tree", height: 6.0, lods: [1600, 520, 180] },
+  { id: "rock", src: "rock_07", width: 2.1, lods: [1400, 420, 120] },
+  { id: "rock_b", src: "coast_rocks_05", width: 2.4, lods: [1400, 420, 120] },
 ];
 
 /** The game's flat palette (display sRGB, as authored in structures.ts, figure.ts and World3D.ts). */
@@ -61,15 +73,38 @@ async function source(name) {
 const prims = (doc) => doc.getRoot().listMeshes().flatMap((m) => m.listPrimitives());
 const triCount = (doc) => prims(doc).reduce((a, p) => a + (p.getIndices()?.getCount() ?? p.getAttribute("POSITION").getCount()) / 3, 0);
 
-/** Bakes node transforms into the vertices so every file is in model space. */
-function bakeNodes(doc) {
-  for (const node of doc.getRoot().listNodes()) {
-    const mesh = node.getMesh();
-    const world = node.getWorldMatrix();
-    for (const c of node.listChildren()) clearNodeTransform(c);
-    clearNodeTransform(node);
-    if (mesh) transformMesh(mesh, world);
+/**
+ * Quantized normals are stored as normalized integers. gltf-transform's transform writes the rotated normal back
+ * with the decode function, which zeros them. Promote those attributes to float before any transform.
+ */
+function floatNormals(doc) {
+  for (const p of prims(doc)) {
+    for (const name of ["NORMAL", "TANGENT"]) {
+      const a = p.getAttribute(name);
+      if (!a || !a.getNormalized()) continue;
+      const n = a.getElementSize();
+      const out = new Float32Array(a.getCount() * n);
+      const el = [];
+      for (let i = 0; i < a.getCount(); i++) {
+        a.getElement(i, el);
+        for (let k = 0; k < n; k++) out[i * n + k] = el[k];
+      }
+      a.setArray(out).setNormalized(false);
+    }
   }
+}
+
+/**
+ * Bakes node transforms into the vertices so every file is in model space.
+ * `clearNodeTransform` already applies the local matrix, so the world matrix must not be applied again.
+ */
+async function bakeNodes(doc) {
+  await doc.transform(flatten());
+  // Parents first so a child's world matrix is already baked into its parent chain.
+  const nodes = doc.getRoot().listNodes();
+  const depth = (n) => (n.getParentNode() ? 1 + depth(n.getParentNode()) : 0);
+  nodes.sort((a, b) => depth(a) - depth(b));
+  for (const node of nodes) clearNodeTransform(node);
 }
 
 /** Removes triangles of loose parts (e.g. the dagger's scabbard) whose centre sits beyond `maxX`. */
@@ -207,11 +242,40 @@ async function toFlat(doc) {
   return { doc: out, tris: faces.length };
 }
 
-async function write(doc, file) {
+async function write(doc, file, dir = OUT) {
   await doc.transform(prune(), dedup(), weld(), meshopt({ encoder: MeshoptEncoder, level: "medium" }));
   const bin = await io.writeBinary(doc);
-  await fs.writeFile(path.join(OUT, file), bin);
+  await fs.writeFile(path.join(dir, file), bin);
   return bin.byteLength;
+}
+
+/** Axis-aligned bounds of every mesh, in model space (nodes are already baked). */
+function bounds(doc) {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  const v = [0, 0, 0];
+  for (const p of prims(doc)) {
+    const pos = p.getAttribute("POSITION");
+    for (let i = 0; i < pos.getCount(); i++) {
+      pos.getElement(i, v);
+      for (let k = 0; k < 3; k++) {
+        min[k] = Math.min(min[k], v[k]);
+        max[k] = Math.max(max[k], v[k]);
+      }
+    }
+  }
+  return { min, max };
+}
+
+/** Scales the model to the target height or width and sits it on y = 0, centred on xz. */
+function fitEnv(doc, spec) {
+  const { min, max } = bounds(doc);
+  const size = max.map((v, i) => v - min[i]);
+  const s = spec.height ? spec.height / size[1] : spec.width / Math.max(size[0], size[2]);
+  const cx = (min[0] + max[0]) / 2;
+  const cz = (min[2] + max[2]) / 2;
+  const m = [s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, -cx * s, -min[1] * s, -cz * s, 1];
+  for (const mesh of doc.getRoot().listMeshes()) transformMesh(mesh, m);
 }
 
 async function cloneDoc(doc) {
@@ -223,7 +287,8 @@ const report = [];
 for (const m of MODELS) {
   const doc = await source(m.src);
   const srcTris = triCount(doc);
-  bakeNodes(doc);
+  floatNormals(doc);
+  await bakeNodes(doc);
   await doc.transform(weld());
   if (m.weapon?.dropSideX !== undefined) dropSide(doc, m.weapon.dropSideX);
   if (m.weapon) weaponPose(doc, m.weapon);
@@ -244,11 +309,39 @@ for (const m of MODELS) {
   }
   const pbr = await cloneDoc(doc);
   for (const p of prims(pbr)) p.setAttribute("TANGENT", null);
-  await pbr.transform(textureCompress({ encoder: sharp, targetFormat: "webp", resize: [256, 256], quality: 80 }));
+  await pbr.transform(textureCompress({ encoder: sharp, targetFormat: "webp", resize: [512, 512], quality: 82 }));
   row.files.pbr = await write(pbr, `${m.id}.pbr.glb`);
   report.push(row);
   console.log(`${m.id.padEnd(11)} ${String(row.srcTris).padStart(6)} -> ${String(row.tris).padStart(5)} tris  far ${row.farTris ?? "-"}  ${Object.entries(row.files).map(([k, v]) => `${k} ${(v / 1024).toFixed(1)}KB`).join("  ")}`);
 }
+await fs.mkdir(ENV_OUT, { recursive: true });
+const envReport = [];
+for (const m of ENV) {
+  const doc = await source(m.src);
+  const srcTris = triCount(doc);
+  floatNormals(doc);
+  await bakeNodes(doc);
+  fitEnv(doc, m);
+  await doc.transform(weld());
+  const row = { id: m.id, src: m.src, srcTris, lods: [] };
+  for (let lod = 0; lod < m.lods.length; lod++) {
+    const lodDoc = lod === 0 ? doc : await cloneDoc(doc);
+    await simplifyTo(lodDoc, m.lods[lod]);
+    // Coast rocks are many loose shards; meshopt stops early, so keep going while a coarser target is still far off.
+    for (let error = 0.05; triCount(lodDoc) > m.lods[lod] * 1.15 && error <= 1; error *= 2) {
+      await lodDoc.transform(simplify({ simplifier: MeshoptSimplifier, ratio: m.lods[lod] / triCount(lodDoc), error, lockBorder: false }));
+    }
+    for (const p of prims(lodDoc)) p.setAttribute("TANGENT", null);
+    const pbr = await cloneDoc(lodDoc);
+    const px = lod === 0 ? 512 : 256;
+    await pbr.transform(textureCompress({ encoder: sharp, targetFormat: "webp", resize: [px, px], quality: lod === 0 ? 82 : 76 }));
+    const bytes = await write(pbr, `${m.id}.${lod}.glb`, ENV_OUT);
+    row.lods.push({ lod, tris: triCount(lodDoc), bytes });
+  }
+  envReport.push(row);
+  console.log(`${m.id.padEnd(11)} ${String(row.srcTris).padStart(6)} -> ${row.lods.map((l) => `${l.tris}t/${(l.bytes / 1024).toFixed(1)}KB`).join("  ")}`);
+}
 const total = report.reduce((a, r) => a + Object.values(r.files).reduce((x, y) => x + y, 0), 0);
-console.log(`total ${(total / 1024).toFixed(1)} KB`);
-await fs.writeFile(path.join(here, "../src/assets/models/manifest.json"), JSON.stringify(report, null, 2) + "\n");
+const envTotal = envReport.reduce((a, r) => a + r.lods.reduce((x, l) => x + l.bytes, 0), 0);
+console.log(`props ${(total / 1024).toFixed(1)} KB  env ${(envTotal / 1024).toFixed(1)} KB  total ${((total + envTotal) / 1024).toFixed(1)} KB`);
+await fs.writeFile(path.join(here, "../src/assets/models/manifest.json"), JSON.stringify({ props: report, env: envReport }, null, 2) + "\n");

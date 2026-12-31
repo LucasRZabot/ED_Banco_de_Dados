@@ -14,7 +14,8 @@ import { buildHumanoid } from "./humanoid";
 import { Overlay } from "./overlay";
 import { Sky, SUN_DIR } from "./sky";
 import type { PostFX } from "./post";
-import { FX, makeAlphaTexture, registerGlow, RENDER, setGlow, surface } from "./shaders";
+import { convertGlow, convertMaterials, FX, makeAlphaTexture, registerGlow, RENDER, setGlow, surface } from "./shaders";
+import { tryMonsterFigure } from "./monsterModels";
 import { METAL } from "./figure";
 import type { ModelId } from "./externalModels";
 import { CELL, GpuParticles } from "./particles";
@@ -301,6 +302,10 @@ export class Scene3D {
   // ------------------------------------------------------------------ figures
 
   private makeMonsterFigure(m: Monster): Figure {
+    if (this.fx > 0) {
+      const glb = tryMonsterFigure(m.def.kind);
+      if (glb) return glb;
+    }
     switch (m.def.kind) {
       case "slime":
         return buildSlime(false);
@@ -719,6 +724,7 @@ export class Scene3D {
     if (this.fx > 0) this.refreshEnvironment();
 
     this.overlay.update(g, this.camera, this.width, this.height, this.t);
+    FX.encode.value = this.fx > 0 && !this.post ? 1 : 0;
     if (this.post && this.fx > 0) this.post.render(dt, g.camDist + 1.5);
     else this.renderer.render(this.scene, this.camera);
     const now = performance.now();
@@ -726,6 +732,39 @@ export class Scene3D {
     this.trackPerformance(this.frameMs / 1000);
     this.lastReal = now;
     this.syncPreference();
+  }
+
+  /**
+   * Auto/Baixo keep the original display-space path. Médio/Alto turn colour management on and encode the canvas as
+   * sRGB, so GLB and terrain textures light correctly. Existing material colours are converted in place; figures are
+   * rebuilt afterwards and pick up the new pipeline.
+   */
+  private setColorPipeline(linear: boolean) {
+    if (THREE.ColorManagement.enabled === linear && this.renderer.outputColorSpace === (linear ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace)) return;
+    THREE.ColorManagement.enabled = linear;
+    this.renderer.outputColorSpace = linear ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+    FX.linear.value = linear ? 1 : 0;
+    const colors: THREE.Color[] = [
+      (this.scene.fog as THREE.Fog).color,
+      this.scene.background as THREE.Color,
+      this.hemi.color,
+      this.hemi.groundColor,
+      this.sun.color,
+    ];
+    for (const c of colors) {
+      if (linear) c.convertSRGBToLinear();
+      else c.convertLinearToSRGB();
+    }
+    for (const a of Object.values(ATMOSPHERE)) {
+      for (const c of [a.fog, a.hemiSky, a.hemiGround, a.sun]) {
+        if (linear) c.convertSRGBToLinear();
+        else c.convertLinearToSRGB();
+      }
+    }
+    this.sky.setLinear(linear);
+    convertGlow(linear);
+    convertMaterials([this.scene], linear, this.shared.filter((s): s is THREE.Material => !!(s as THREE.Material).isMaterial));
+    this.atmosInit = false;
   }
 
   private updateAtmosphere(dt: number) {
@@ -839,6 +878,7 @@ export class Scene3D {
     this.fxKey = key;
     this.fx = tier;
     const heavy = tier > 0;
+    this.setColorPipeline(heavy);
     this.renderer.shadowMap.enabled = heavy;
     this.sun.castShadow = heavy;
     if (heavy) {

@@ -1,129 +1,212 @@
-[
-  {
-    "id": "barrel",
-    "src": "Barrel_01",
-    "srcTris": 2682,
-    "tris": 1000,
-    "files": {
-      "flat": 18900,
-      "far": 4456,
-      "pbr": 43820
+{
+  "props": [
+    {
+      "id": "barrel",
+      "src": "Barrel_01",
+      "srcTris": 2682,
+      "tris": 999,
+      "files": {
+        "flat": 17764,
+        "far": 6328,
+        "pbr": 114988
+      },
+      "flatTris": 999,
+      "farTris": 284
     },
-    "flatTris": 1000,
-    "farTris": 147
-  },
-  {
-    "id": "barrel_b",
-    "src": "barrel_03",
-    "srcTris": 1473,
-    "tris": 899,
-    "files": {
-      "flat": 17336,
-      "far": 4020,
-      "pbr": 33436
+    {
+      "id": "barrel_b",
+      "src": "barrel_03",
+      "srcTris": 1473,
+      "tris": 900,
+      "files": {
+        "flat": 17656,
+        "far": 4136,
+        "pbr": 87212
+      },
+      "flatTris": 900,
+      "farTris": 120
     },
-    "flatTris": 899,
-    "farTris": 119
-  },
-  {
-    "id": "crate",
-    "src": "wooden_crate_01",
-    "srcTris": 6576,
-    "tris": 1200,
-    "files": {
-      "flat": 20736,
-      "far": 8024,
-      "pbr": 39424
+    {
+      "id": "crate",
+      "src": "wooden_crate_01",
+      "srcTris": 6576,
+      "tris": 1200,
+      "files": {
+        "flat": 20812,
+        "far": 8892,
+        "pbr": 104848
+      },
+      "flatTris": 1200,
+      "farTris": 366
     },
-    "flatTris": 1200,
-    "farTris": 328
-  },
-  {
-    "id": "crate_long",
-    "src": "wooden_crate_02",
-    "srcTris": 5176,
-    "tris": 1200,
-    "files": {
-      "flat": 19684,
-      "far": 6528,
-      "pbr": 42180
+    {
+      "id": "crate_long",
+      "src": "wooden_crate_02",
+      "srcTris": 5176,
+      "tris": 1200,
+      "files": {
+        "flat": 19664,
+        "far": 6528,
+        "pbr": 111036
+      },
+      "flatTris": 1200,
+      "farTris": 260
     },
-    "flatTris": 1200,
-    "farTris": 259
-  },
-  {
-    "id": "chest",
-    "src": "treasure_chest",
-    "srcTris": 11998,
-    "tris": 1996,
-    "files": {
-      "flat": 34180,
-      "pbr": 68312
+    {
+      "id": "chest",
+      "src": "treasure_chest",
+      "srcTris": 11998,
+      "tris": 2000,
+      "files": {
+        "flat": 33040,
+        "pbr": 179728
+      },
+      "flatTris": 2000
     },
-    "flatTris": 1996
-  },
-  {
-    "id": "pine",
-    "src": "pine_tree",
-    "srcTris": 3142,
-    "tris": 1599,
-    "files": {
-      "pbr": 34324
+    {
+      "id": "saber",
+      "src": "wooden_handle_saber",
+      "srcTris": 4031,
+      "tris": 1199,
+      "files": {
+        "flat": 20944,
+        "pbr": 89208
+      },
+      "flatTris": 1199
+    },
+    {
+      "id": "katana",
+      "src": "antique_katana_01",
+      "srcTris": 6670,
+      "tris": 1200,
+      "files": {
+        "flat": 15652,
+        "pbr": 90376
+      },
+      "flatTris": 1200
+    },
+    {
+      "id": "estoc",
+      "src": "antique_estoc",
+      "srcTris": 8246,
+      "tris": 1500,
+      "files": {
+        "flat": 26096,
+        "pbr": 141392
+      },
+      "flatTris": 1500
+    },
+    {
+      "id": "dagger",
+      "src": "ornate_medieval_dagger",
+      "srcTris": 6290,
+      "tris": 1200,
+      "files": {
+        "flat": 22000,
+        "pbr": 109592
+      },
+      "flatTris": 1200
+    },
+    {
+      "id": "hammer",
+      "src": "ornate_war_hammer",
+      "srcTris": 5192,
+      "tris": 1500,
+      "files": {
+        "flat": 26344,
+        "pbr": 112120
+      },
+      "flatTris": 1500
     }
-  },
-  {
-    "id": "saber",
-    "src": "wooden_handle_saber",
-    "srcTris": 4031,
-    "tris": 1200,
-    "files": {
-      "flat": 20824,
-      "pbr": 36124
+  ],
+  "env": [
+    {
+      "id": "oak",
+      "src": "tree_small_02",
+      "srcTris": 11459,
+      "lods": [
+        {
+          "lod": 0,
+          "tris": 2189,
+          "bytes": 361132
+        },
+        {
+          "lod": 1,
+          "tris": 723,
+          "bytes": 109548
+        },
+        {
+          "lod": 2,
+          "tris": 234,
+          "bytes": 96416
+        }
+      ]
     },
-    "flatTris": 1200
-  },
-  {
-    "id": "katana",
-    "src": "antique_katana_01",
-    "srcTris": 6670,
-    "tris": 1200,
-    "files": {
-      "flat": 16108,
-      "pbr": 36032
+    {
+      "id": "pine",
+      "src": "pine_tree",
+      "srcTris": 3142,
+      "lods": [
+        {
+          "lod": 0,
+          "tris": 1599,
+          "bytes": 68664
+        },
+        {
+          "lod": 1,
+          "tris": 519,
+          "bytes": 29472
+        },
+        {
+          "lod": 2,
+          "tris": 180,
+          "bytes": 17308
+        }
+      ]
     },
-    "flatTris": 1200
-  },
-  {
-    "id": "estoc",
-    "src": "antique_estoc",
-    "srcTris": 8246,
-    "tris": 1499,
-    "files": {
-      "flat": 26340,
-      "pbr": 52016
+    {
+      "id": "rock",
+      "src": "rock_07",
+      "srcTris": 12000,
+      "lods": [
+        {
+          "lod": 0,
+          "tris": 1394,
+          "bytes": 101844
+        },
+        {
+          "lod": 1,
+          "tris": 420,
+          "bytes": 29576
+        },
+        {
+          "lod": 2,
+          "tris": 120,
+          "bytes": 25528
+        }
+      ]
     },
-    "flatTris": 1499
-  },
-  {
-    "id": "dagger",
-    "src": "ornate_medieval_dagger",
-    "srcTris": 6290,
-    "tris": 1199,
-    "files": {
-      "flat": 20712,
-      "pbr": 43836
-    },
-    "flatTris": 1199
-  },
-  {
-    "id": "hammer",
-    "src": "ornate_war_hammer",
-    "srcTris": 5192,
-    "tris": 1500,
-    "files": {
-      "flat": 26444,
-      "pbr": 45456
-    },
-    "flatTris": 1500
-  }
-]
+    {
+      "id": "rock_b",
+      "src": "coast_rocks_05",
+      "srcTris": 11991,
+      "lods": [
+        {
+          "lod": 0,
+          "tris": 1400,
+          "bytes": 243072
+        },
+        {
+          "lod": 1,
+          "tris": 596,
+          "bytes": 65364
+        },
+        {
+          "lod": 2,
+          "tris": 596,
+          "bytes": 65364
+        }
+      ]
+    }
+  ]
+}

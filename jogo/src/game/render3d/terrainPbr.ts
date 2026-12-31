@@ -264,7 +264,9 @@ reflectedLight.directDiffuse *= mix(1.0, fxGAO, 0.2);`;
 
 /** Terrain chunks on Médio/Alto once the ground textures are in. */
 export function groundMaterial(tex: GroundTextures) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.93, metalness: 0 });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.93, metalness: 0 });
+  m.defines = { FX_SRGB_VCOLOR: "" };
+  m.userData.linear = true;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, tex.uniforms, { fxSparkle: FX.sparkle });
     shader.vertexShader = shader.vertexShader
@@ -292,7 +294,8 @@ vFxN = snrm;`,
 
 /** Instanced boulders on Médio/Alto: the rock layer projected in world space, tinted by the instance colour (snow caps). */
 export function rockMaterial(tex: GroundTextures) {
-  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", flatShading: true, roughness: 0.9, metalness: 0 });
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", flatShading: false, roughness: 0.9, metalness: 0 });
+  m.userData.linear = true;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, tex.uniforms);
     shader.vertexShader = shader.vertexShader

@@ -157,12 +157,14 @@ export function bakeRig(root: THREE.Object3D, bag: MaterialBag, keep: ReadonlySe
         flat.deleteAttribute("uv");
         flat.deleteAttribute("normal");
         const c = (m.material as Surface).color;
+        // bakeRig runs after the tier is chosen; store display values so the shader decode matches every other mesh.
+        const shown = THREE.ColorManagement.enabled ? c.clone().convertLinearToSRGB() : c;
         const n = flat.attributes.position.count;
         const arr = new Float32Array(n * 3);
         for (let i = 0; i < n; i++) {
-          arr[i * 3] = c.r;
-          arr[i * 3 + 1] = c.g;
-          arr[i * 3 + 2] = c.b;
+          arr[i * 3] = shown.r;
+          arr[i * 3 + 1] = shown.g;
+          arr[i * 3 + 2] = shown.b;
         }
         flat.setAttribute("color", new THREE.BufferAttribute(arr, 3));
         return flat;
@@ -225,7 +227,8 @@ export function swapInModel(w: THREE.Group, id: ModelId, opts: { tint?: string; 
     for (const part of parts) {
       const m = sharedMesh(part);
       const mat = part.material.clone() as THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
-      if (opts.tint) mat.color.lerp(new THREE.Color(opts.tint), 0.35);
+      // Médio/Alto keep the authored PBR colour. Auto/Baixo tint the flat stand-in toward the class colour.
+      if (opts.tint && level === 0) mat.color.lerp(new THREE.Color(opts.tint), 0.35);
       opts.track?.(mat);
       m.material = mat;
       m.position.y = opts.y ?? 0;

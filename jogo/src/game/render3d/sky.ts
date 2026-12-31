@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { hash } from "../core/math";
 import { merge, place } from "./geo";
-import { registerGlow } from "./shaders";
+import { FX, registerGlow, SRGB_VCOLOR } from "./shaders";
 
 const SPAN = 1800;
 
@@ -16,6 +16,8 @@ export class Sky {
   readonly ground = { value: new THREE.Color("#92c466") };
   private top = { value: new THREE.Color("#4a98ee") };
   private mid = { value: new THREE.Color("#8ccbf6") };
+  private cloudMat: THREE.MeshBasicMaterial | null = null;
+  private domeMats: THREE.ShaderMaterial[] = [];
   private domeGeo: THREE.SphereGeometry;
   private dome: THREE.Mesh;
   private sun: THREE.Group;
@@ -43,6 +45,7 @@ export class Sky {
     this.disposables.push(sunGeo, sunMat, haloGeo, haloMat);
 
     const cloudMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+    this.cloudMat = cloudMat;
     this.disposables.push(cloudMat);
     for (let i = 0; i < 16; i++) {
       const parts: THREE.BufferGeometry[] = [];
@@ -85,7 +88,7 @@ export class Sky {
   }
 
   private domeMaterial(groundMix: number) {
-    return new THREE.ShaderMaterial({
+    const mat = new THREE.ShaderMaterial({
       uniforms: {
         top: this.top,
         mid: this.mid,
@@ -94,6 +97,7 @@ export class Sky {
         groundMix: { value: groundMix },
         sunDir: { value: SUN_DIR },
         sunGlow: { value: new THREE.Color("#fff2c4") },
+        fxEncode: FX.encode,
       },
       // The gradient is per vertex (the dome is fill-rate bound on weak GPUs); only the sun glow is per pixel.
       vertexShader: /* glsl */ `
@@ -115,17 +119,41 @@ export class Sky {
         uniform vec3 sunGlow;
         varying vec3 vDir;
         varying vec3 vSky;
+        uniform float fxEncode;
         void main() {
           float s = max(dot(normalize(vDir), sunDir), 0.0);
           float s2 = s * s;
           float s8 = s2 * s2 * s2 * s2;
           float s64 = s8 * s8 * s8 * s8 * s8 * s8 * s8 * s8;
-          gl_FragColor = vec4(mix(vSky, sunGlow, s8 * 0.45 + s64 * 0.35), 1.0);
+          vec3 c = mix(vSky, sunGlow, s8 * 0.45 + s64 * 0.35);
+          if (fxEncode > 0.5) c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+          gl_FragColor = vec4(c, 1.0);
         }`,
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
     });
+    this.domeMats.push(mat);
+    return mat;
+  }
+
+  /**
+   * Horizon and ground are the fog and hemisphere colours, converted by the scene. The dome's own zenith colours and
+   * the cloud vertex colours are converted here so the sky matches the linear pipeline.
+   */
+  setLinear(on: boolean) {
+    for (const c of [this.top.value, this.mid.value]) {
+      if (on) c.convertSRGBToLinear();
+      else c.convertLinearToSRGB();
+    }
+    for (const m of this.domeMats) {
+      const glow = m.uniforms.sunGlow.value as THREE.Color;
+      if (on) glow.convertSRGBToLinear();
+      else glow.convertLinearToSRGB();
+    }
+    if (!this.cloudMat) return;
+    this.cloudMat.defines = on ? { ...SRGB_VCOLOR } : {};
+    this.cloudMat.needsUpdate = true;
   }
 
   update(cam: THREE.Vector3, t: number) {

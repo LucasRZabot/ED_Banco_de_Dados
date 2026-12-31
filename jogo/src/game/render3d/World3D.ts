@@ -10,6 +10,7 @@ import type { FxTier } from "../settings";
 import { CHUNK, getChunkProps, pruneChunkProps, resetChunkProps, type Prop, type PropKind } from "../world/props";
 import { getWorldSeed } from "../world/terrain";
 import { ExternalProps } from "./externalProps";
+import { envReady, getEnv, loadEnvNear, type EnvId, type EnvLod } from "./envModels";
 
 type Lod = 0 | 1 | 2;
 
@@ -17,6 +18,7 @@ interface Chunk {
   cx: number;
   cz: number;
   lod: Lod;
+  smooth: boolean;
   mesh: THREE.Mesh;
 }
 
@@ -190,6 +192,10 @@ export class World3D {
   private sets = new Map<string, KindSet>();
   private structures: Structures | null = null;
   private ext: ExternalProps;
+  /** Procedural geometry kept so Auto/Baixo can restore the flat trees and rocks after a heavy tier. */
+  private flatGeo = new Map<string, THREE.BufferGeometry>();
+  private envOn = false;
+  private envLoading = false;
   private seed = -1;
   private centre = { cx: 1e9, cz: 1e9 };
   private order: { cx: number; cz: number; d: number }[] = [];
@@ -238,6 +244,7 @@ export class World3D {
       if (role === "grass") m.layers.set(DETAIL_LAYER);
       this.group.add(m);
       this.sets.set(name, { role, mesh: m, count: 0, cap });
+      if (role === "tree" || role === "rock") this.flatGeo.set(name, geo);
     };
     mk("oak0", g.oak0, "tree", 900);
     mk("oak1", g.oak1, "tree", 1600);
@@ -293,6 +300,56 @@ export class World3D {
     if (lvl === this.level) return;
     this.level = lvl as FxTier;
     this.applyMaterials();
+    if (this.level > 0) {
+      this.requestEnv();
+      this.applyEnv();
+    } else this.restoreFlatProps();
+  }
+
+  /** Fetches the realistic trees and rocks once, then swaps them into the existing instanced sets. */
+  private requestEnv() {
+    if (this.envLoading) return;
+    this.envLoading = true;
+    loadEnvNear(() => {
+      if (this.disposed || this.level === 0) return;
+      this.applyEnv();
+    });
+  }
+
+  private applyEnv() {
+    let swapped = false;
+    for (const lod of [0, 1, 2] as EnvLod[]) {
+      swapped = this.swapSet(`oak${lod}`, "oak", lod) || swapped;
+      swapped = this.swapSet(`pine${lod}`, "pine", lod) || swapped;
+      swapped = this.swapSet(`rock${lod}`, "rock", lod) || swapped;
+    }
+    if (swapped) {
+      this.envOn = true;
+      this.dirty = true;
+    }
+  }
+
+  private swapSet(name: string, id: EnvId, lod: EnvLod) {
+    const set = this.sets.get(name);
+    const mesh = getEnv(id, lod);
+    if (!set || !mesh || !envReady(id, lod)) return false;
+    if (set.mesh.geometry === mesh.geometry) return false;
+    set.mesh.geometry = mesh.geometry;
+    set.mesh.material = mesh.material;
+    return true;
+  }
+
+  private restoreFlatProps() {
+    if (!this.envOn) return;
+    const mats = this.mats[0];
+    for (const [name, geo] of this.flatGeo) {
+      const set = this.sets.get(name);
+      if (!set) continue;
+      set.mesh.geometry = geo;
+      set.mesh.material = mats[set.role];
+    }
+    this.envOn = false;
+    this.dirty = true;
   }
 
   private requestGround(size: number) {
@@ -326,6 +383,7 @@ export class World3D {
       s.mesh.material = card ? mats.grassCard : mats[s.role];
       if (name === "grass0" || name === "grass1") s.mesh.geometry = (card ? this.grassCards : this.grassSolid)[name === "grass0" ? 0 : 1];
     }
+    if (this.level > 0) this.applyEnv();
     this.structures?.setLevel(this.level);
     const water = this.water.material as THREE.MeshPhongMaterial;
     water.defines = lvl > 0 ? { FX_RIPPLES: "" } : {};
@@ -425,12 +483,13 @@ export class World3D {
     const k = key(cx, cz);
     const old = this.chunks.get(k);
     if (old) this.removeChunk(old);
-    const mesh = new THREE.Mesh(buildChunkGeometry(cx, cz, lod), this.chunkMat);
+    const smooth = this.level > 0;
+    const mesh = new THREE.Mesh(buildChunkGeometry(cx, cz, lod, smooth), this.chunkMat);
     mesh.frustumCulled = true;
     mesh.receiveShadow = true;
     this.group.add(mesh);
     getChunkProps(cx, cz);
-    this.chunks.set(k, { cx, cz, lod, mesh });
+    this.chunks.set(k, { cx, cz, lod, smooth, mesh });
     this.dirty = true;
   }
 
@@ -491,7 +550,7 @@ export class World3D {
     for (const o of this.order) {
       const c = this.chunks.get(key(o.cx, o.cz));
       const lod = this.lodFor(o.cx, o.cz);
-      if (c && c.lod === lod) continue;
+      if (c && c.lod === lod && c.smooth === (this.level > 0)) continue;
       if (built >= cap || (built > 0 && performance.now() - start > this.opts.budgetMs)) break;
       this.build(o.cx, o.cz, lod);
       built++;
@@ -583,20 +642,19 @@ export class World3D {
     const o = this.opts;
     switch (kind) {
       case "oak": {
-        const c = this.tmpC.copy(FOLIAGE_A).lerp(FOLIAGE_B, p.tint);
-        if (p.y > 18) c.lerp(SNOW, 0.5);
+        const c = this.level > 0 ? this.tmpC.setRGB(0.92 + p.tint * 0.12, 0.94 + p.tint * 0.06, 0.9) : this.tmpC.copy(FOLIAGE_A).lerp(FOLIAGE_B, p.tint);
+        if (p.y > 18) c.lerp(SNOW, this.level > 0 ? 0.25 : 0.5);
         this.push(`oak${lod}`, p, s, s, s, c);
         break;
       }
       case "pine": {
-        if (lod === 0 && p.y <= 16 && this.ext.push("pine", true, p.x, p.y, p.z, p.rot, s * 0.85, this.tmpC.setScalar(0.9 + p.tint * 0.2))) break;
-        const c = this.tmpC.copy(PINE_A).lerp(PINE_B, p.tint);
-        if (p.y > 16) c.lerp(SNOW, Math.min(0.85, (p.y - 16) / 14));
+        const c = this.level > 0 ? this.tmpC.setRGB(0.9 + p.tint * 0.1, 0.93, 0.88) : this.tmpC.copy(PINE_A).lerp(PINE_B, p.tint);
+        if (p.y > 16) c.lerp(SNOW, Math.min(this.level > 0 ? 0.35 : 0.85, (p.y - 16) / 14));
         this.push(`pine${lod}`, p, s, s * (0.95 + p.tint * 0.2), s, c);
         break;
       }
       case "rock": {
-        const c = this.tmpC.copy(ROCK_A).lerp(ROCK_B, p.tint);
+        const c = this.level > 0 ? this.tmpC.setRGB(0.94, 0.93, 0.9) : this.tmpC.copy(ROCK_A).lerp(ROCK_B, p.tint);
         if (p.y > 24) c.lerp(SNOW, 0.25);
         this.push(`rock${lod}`, p, s, s * (0.8 + p.tint * 0.5), s, c);
         break;
@@ -624,7 +682,8 @@ export class World3D {
         if (lod === 2) break;
         const alt = p.tint > 0.6;
         const id = kind === "barrel" ? (alt ? "barrel_b" : "barrel") : alt ? "crate_long" : "crate";
-        this.ext.push(id, lod === 0, p.x, p.y, p.z, p.rot, s, this.tmpC.copy(WOOD_A).lerp(WOOD_B, p.tint));
+        const tint = this.level > 0 ? this.tmpC.setRGB(1, 1, 1) : this.tmpC.copy(WOOD_A).lerp(WOOD_B, p.tint);
+        this.ext.push(id, lod === 0, p.x, p.y, p.z, p.rot, s, tint);
         break;
       }
     }

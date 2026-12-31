@@ -10,7 +10,7 @@ import { surface } from "./shaders";
  */
 const URLS = import.meta.glob("../../assets/models/*.glb", { query: "?url", import: "default", eager: true }) as Record<string, string>;
 
-export type ModelId = "barrel" | "barrel_b" | "crate" | "crate_long" | "chest" | "pine" | "saber" | "katana" | "estoc" | "dagger" | "hammer";
+export type ModelId = "barrel" | "barrel_b" | "crate" | "crate_long" | "chest" | "saber" | "katana" | "estoc" | "dagger" | "hammer";
 export type ModelVariant = "flat" | "far" | "pbr";
 
 export interface ModelPart {
@@ -21,7 +21,7 @@ export interface ModelPart {
 const urlOf = (id: ModelId, v: ModelVariant) => URLS[`../../assets/models/${id}.${v}.glb`];
 export const hasVariant = (id: ModelId, v: ModelVariant) => !!urlOf(id, v);
 
-/** Variant used up close for a material level; pine has no flat file, so light tiers keep the procedural pine. */
+/** Variant used up close for a material level. */
 export const nearVariant = (level: FxTier): ModelVariant => (level > 0 ? "pbr" : "flat");
 
 let loader: Promise<GLTFLoader> | null = null;
@@ -35,12 +35,12 @@ function getLoader() {
 const pending = new Map<string, Promise<ModelPart[] | null>>();
 const ready = new Map<string, ModelPart[]>();
 
-/** Palette colours are display values (colour management is off), so textures are read as-is too. */
+/** Flat variants use the palette material. PBR variants keep the GLB maps, colour space and smooth normals. */
 function adoptMaterial(src: THREE.Material, variant: ModelVariant): THREE.Material {
   if (variant !== "pbr") return surface(0, { vertexColors: true });
   const s = src as THREE.MeshStandardMaterial;
-  for (const t of [s.map, s.normalMap, s.roughnessMap, s.metalnessMap]) if (t) t.colorSpace = THREE.NoColorSpace;
-  s.flatShading = true;
+  s.flatShading = false;
+  s.userData.linearAsset = true;
   s.needsUpdate = true;
   return s;
 }
@@ -51,7 +51,21 @@ function partsOf(root: THREE.Object3D, variant: ModelVariant): ModelPart[] {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    const geometry = m.geometry.clone().applyMatrix4(m.matrixWorld);
+    const geometry = m.geometry.clone();
+    for (const name of ["position", "normal", "uv"] as const) {
+      const a = geometry.attributes[name];
+      if (!a?.normalized) continue;
+      const arr = new Float32Array(a.count * a.itemSize);
+      for (let i = 0; i < a.count; i++) {
+        arr[i * a.itemSize] = a.getX(i);
+        if (a.itemSize > 1) arr[i * a.itemSize + 1] = a.getY(i);
+        if (a.itemSize > 2) arr[i * a.itemSize + 2] = a.getZ(i);
+      }
+      geometry.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize));
+    }
+    geometry.applyMatrix4(m.matrixWorld);
+    const nrm = geometry.attributes.normal;
+    if (!nrm || Math.hypot(nrm.getX(0), nrm.getY(0), nrm.getZ(0)) < 0.1) geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     parts.push({ geometry, material: adoptMaterial(m.material as THREE.Material, variant) });
   });

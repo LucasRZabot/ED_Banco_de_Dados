@@ -6,7 +6,10 @@ THREE.ColorManagement.enabled = false;
 
 /** Returns the same geometry with a constant vertex colour. All parts must carry colours to be merged. */
 export function colored(g: THREE.BufferGeometry, color: string | number): THREE.BufferGeometry {
-  const c = new THREE.Color(color);
+  // Vertex colours stay display values on every tier; Médio/Alto decode them in the shader.
+  const c = new THREE.Color();
+  if (typeof color === "number") c.setRGB(((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, THREE.LinearSRGBColorSpace);
+  else c.setStyle(color, THREE.LinearSRGBColorSpace);
   const n = g.attributes.position.count;
   const arr = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
