@@ -1,18 +1,20 @@
 import * as THREE from "three";
 import { clamp, hash, lerp, smoothstep } from "../core/math";
+import {
+  DAY_SECONDS,
+  DAY_START,
+  dawnAmount,
+  dayClock,
+  duskAmount,
+  nightAmount,
+  wrap01,
+} from "../world/dayCycle";
 import { merge, place } from "./geo";
 import { FX, registerGlow, SRGB_VCOLOR } from "./shaders";
 
+export { DAY_SECONDS, DAY_START, dawnAmount, dayClock, duskAmount, nightAmount };
+
 const SPAN = 1800;
-
-/** Full day/night loop in real seconds (~8 minutes). */
-export const DAY_SECONDS = 480;
-
-/** Clear morning: sun already up, matching the old fixed daylight look. */
-export const DAY_START = 0.33;
-
-/** Shared 0..1 clock. Scene3D advances it; structures read it for lamp and fire glow. */
-export const dayClock = { value: DAY_START };
 
 /** Direction towards the sun; below the horizon at night. Water and god rays still read this. */
 export const SUN_DIR = new THREE.Vector3(0.52, 0.62, 0.36).normalize();
@@ -47,10 +49,6 @@ const SKY_KEYS: SkyKey[] = [
 const tmpA = new THREE.Color();
 const tmpB = new THREE.Color();
 
-function wrap01(t: number) {
-  return ((t % 1) + 1) % 1;
-}
-
 function keyIndex(t: number) {
   const u = wrap01(t);
   let i = 0;
@@ -67,30 +65,6 @@ function sampleKey(t: number, field: keyof Omit<SkyKey, "t">, out: THREE.Color) 
   tmpA.set(a[field]);
   tmpB.set(b[field]);
   out.copy(tmpA).lerp(tmpB, k);
-}
-
-/** 1 in deep night, 0 in full day; dawn and dusk sit in between. */
-export function nightAmount(t = dayClock.value): number {
-  const u = wrap01(t);
-  if (u >= 0.3 && u <= 0.68) return 0;
-  if (u < 0.3) return 1 - smoothstep(clamp((u - 0.18) / 0.12, 0, 1));
-  return smoothstep(clamp((u - 0.68) / 0.14, 0, 1));
-}
-
-/** Warm gold around sunrise. */
-export function dawnAmount(t = dayClock.value): number {
-  const u = wrap01(t);
-  if (u < 0.2 || u > 0.34) return 0;
-  const mid = 0.26;
-  return u < mid ? smoothstep((u - 0.2) / 0.06) : 1 - smoothstep((u - mid) / 0.08);
-}
-
-/** Orange-violet around sunset. */
-export function duskAmount(t = dayClock.value): number {
-  const u = wrap01(t);
-  if (u < 0.66 || u > 0.84) return 0;
-  const mid = 0.75;
-  return u < mid ? smoothstep((u - 0.66) / 0.09) : 1 - smoothstep((u - mid) / 0.09);
 }
 
 /** Multiplier for village windows, lamps and the campfire. Day stays at the authored glow. */

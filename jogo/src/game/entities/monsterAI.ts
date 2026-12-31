@@ -1,6 +1,19 @@
-import { BREATH_DAMAGE, BREATH_HALF_ANGLE, BREATH_RANGE, BREATH_TICK, difficultyAt, PACK_ALERT_RADIUS } from "../balance";
+import {
+  BREATH_DAMAGE,
+  BREATH_HALF_ANGLE,
+  BREATH_RANGE,
+  BREATH_TICK,
+  difficultyAt,
+  NIGHT_AGGRO_MULT,
+  NIGHT_COOLDOWN_MULT,
+  NIGHT_DMG_MULT,
+  NIGHT_HP_MULT,
+  NIGHT_SPEED_MULT,
+  PACK_ALERT_RADIUS,
+} from "../balance";
 import { approach, clamp, rand, uid } from "../core/math";
 import type { Game } from "../Game";
+import { isNight } from "../world/dayCycle";
 import { collide } from "../world/props";
 import { heightAt, isSafe, SAFE_R } from "../world/terrain";
 import { MONSTERS, monsterDamage, monsterHp } from "./monsterDefs";
@@ -22,7 +35,7 @@ export function createMonster(kind: string, x: number, z: number, level: number,
   const hp = Math.round(monsterHp(def, level) * diff.hp * scale);
   const radius = Math.max(0.38, (def.w * SZ) / 2);
   const y = heightAt(x, z) + lift;
-  return {
+  const m: Monster = {
     id: uid("m"),
     def,
     level,
@@ -31,6 +44,8 @@ export function createMonster(kind: string, x: number, z: number, level: number,
     damage: Math.round(monsterDamage(def, level) * diff.damage * scale),
     aggroMult: diff.aggro,
     cooldownMult: diff.cooldown,
+    speedMult: 1,
+    nightBuffed: false,
     x,
     y,
     z,
@@ -59,7 +74,36 @@ export function createMonster(kind: string, x: number, z: number, level: number,
     dirX: 0,
     dirZ: 1,
   };
+  if (isNight()) applyNightBuff(m);
+  return m;
 }
+
+/** Applies the night combat bump once. Safe to call on already-buffed monsters. */
+export function applyNightBuff(m: Monster) {
+  if (m.nightBuffed || m.dead) return;
+  m.maxHp = Math.max(1, Math.round(m.maxHp * NIGHT_HP_MULT));
+  m.hp = Math.max(1, Math.round(m.hp * NIGHT_HP_MULT));
+  m.damage = Math.max(1, Math.round(m.damage * NIGHT_DMG_MULT));
+  m.aggroMult *= NIGHT_AGGRO_MULT;
+  m.cooldownMult *= NIGHT_COOLDOWN_MULT;
+  m.speedMult *= NIGHT_SPEED_MULT;
+  m.nightBuffed = true;
+}
+
+/** Restores day stats at dawn, keeping the same HP fraction. */
+export function clearNightBuff(m: Monster) {
+  if (!m.nightBuffed) return;
+  const ratio = m.maxHp > 0 ? m.hp / m.maxHp : 1;
+  m.maxHp = Math.max(1, Math.round(m.maxHp / NIGHT_HP_MULT));
+  m.hp = Math.max(m.dead ? 0 : 1, Math.round(m.maxHp * ratio));
+  m.damage = Math.max(1, Math.round(m.damage / NIGHT_DMG_MULT));
+  m.aggroMult /= NIGHT_AGGRO_MULT;
+  m.cooldownMult /= NIGHT_COOLDOWN_MULT;
+  m.speedMult /= NIGHT_SPEED_MULT;
+  m.nightBuffed = false;
+}
+
+const monsterSpeed = (m: Monster) => m.def.speed * SPD * m.speedMult;
 
 const angleDiff = (a: number, b: number) => {
   let d = (b - a) % (Math.PI * 2);
@@ -236,7 +280,7 @@ function hopper(m: Monster, g: Game, dt: number, v: Vec) {
     if (m.stateT <= 0) {
       m.yaw = m.aggro ? Math.atan2(v.nx, v.nz) : wanderHeading(m);
       m.vy = rand(5.2, 7);
-      const s = m.def.speed * SPD * (m.aggro ? 1.8 : 0.75);
+      const s = monsterSpeed(m) * (m.aggro ? 1.8 : 0.75);
       m.vx = Math.sin(m.yaw) * s;
       m.vz = Math.cos(m.yaw) * s;
       m.squash = -0.3;
@@ -274,7 +318,7 @@ function slimeKing(m: Monster, g: Game, dt: number, v: Vec) {
     if (m.stateT <= 0 && m.aggro) {
       m.yaw = Math.atan2(v.nx, v.nz);
       m.vy = enraged ? 13 : 11.5;
-      const s = Math.min(v.dist * 1.1, m.def.speed * SPD * (enraged ? 2.6 : 2));
+      const s = Math.min(v.dist * 1.1, monsterSpeed(m) * (enraged ? 2.6 : 2));
       m.vx = v.nx * s;
       m.vz = v.nz * s;
       m.squash = -0.35;
@@ -328,7 +372,7 @@ function melee(m: Monster, g: Game, dt: number, v: Vec) {
   if (m.aggro) {
     turn(m, Math.atan2(v.nx, v.nz), dt, 9);
     const reach = m.def.attackRange * RNG;
-    if (v.dist > reach * 0.8 + p.radius) steer(m, v.nx, v.nz, m.def.speed * SPD, 28, dt);
+    if (v.dist > reach * 0.8 + p.radius) steer(m, v.nx, v.nz, monsterSpeed(m), 28, dt);
     else {
       brake(m, 36, dt);
       if (m.attackCd <= 0) {
@@ -401,8 +445,8 @@ function lunger(m: Monster, g: Game, dt: number, v: Vec) {
       m.state = "crouch";
       m.stateT = 0.45;
     } else if (m.attackCd > 0 && v.dist < 5) {
-      steer(m, -v.nx, -v.nz, m.def.speed * SPD * 0.6, 28, dt);
-    } else steer(m, v.nx, v.nz, m.def.speed * SPD, 32, dt);
+      steer(m, -v.nx, -v.nz, monsterSpeed(m) * 0.6, 28, dt);
+    } else steer(m, v.nx, v.nz, monsterSpeed(m), 32, dt);
     contactDamage(m, g, 0.5);
   } else wander(m, dt);
 }
@@ -417,7 +461,7 @@ const LAND_TIME = 1.8;
 function dragon(m: Monster, g: Game, dt: number, v: Vec) {
   const p = g.player;
   const ground = heightAt(m.x, m.z);
-  const sp = m.def.speed * SPD;
+  const sp = monsterSpeed(m);
   if (m.state === "dive") {
     m.stateT -= dt;
     m.vy = (Math.max(ground, p.y) + 1.2 - m.y) * 4;
@@ -583,7 +627,7 @@ function wander(m: Monster, dt: number) {
   }
   if (m.state === "idle") brake(m, 18, dt);
   else {
-    const s = m.def.speed * SPD * 0.4;
+    const s = monsterSpeed(m) * 0.4;
     steer(m, Math.sin(m.yaw), Math.cos(m.yaw), s, 18, dt);
   }
 }
