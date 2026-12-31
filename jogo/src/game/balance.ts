@@ -8,6 +8,14 @@ const ramp = (d: number, d0: number, d1: number) => Math.min(1, Math.max(0, (d -
 
 // ------------------------------------------------------------------ enemy strength
 
+/**
+ * Global bump on top of the distance curve. 2 = twice the HP and damage of the
+ * previous main, so common monsters and packs take about twice as long to kill
+ * and hit about twice as hard. Attack cooldowns and ranges stay on the table.
+ */
+export const MONSTER_HP_MULT = 2;
+export const MONSTER_DMG_MULT = 2;
+
 /** Up to this distance enemies only get the small base bump (the starter plains stay calm). */
 export const CALM_RADIUS = 300;
 export const BASE_HP_MULT = 1.1;
@@ -44,12 +52,14 @@ export interface Difficulty {
 }
 
 export function difficultyAt(dist: number, boss = false): Difficulty {
-  if (boss) return { hp: BOSS_HP_MULT, damage: BOSS_DMG_MULT, aggro: 1, cooldown: 1 };
+  if (boss) {
+    return { hp: BOSS_HP_MULT * MONSTER_HP_MULT, damage: BOSS_DMG_MULT * MONSTER_DMG_MULT, aggro: 1, cooldown: 1 };
+  }
   const t = ramp(dist, CALM_RADIUS, MID_DIST);
   const far = Math.max(0, dist - MID_DIST) / 100;
   return {
-    hp: lerp(BASE_HP_MULT, MID_HP_MULT, t) * (1 + Math.min(FAR_EXTRA_CAP, far * FAR_HP_PER_100M)),
-    damage: lerp(BASE_DMG_MULT, MID_DMG_MULT, t) * (1 + Math.min(FAR_EXTRA_CAP, far * FAR_DMG_PER_100M)),
+    hp: lerp(BASE_HP_MULT, MID_HP_MULT, t) * (1 + Math.min(FAR_EXTRA_CAP, far * FAR_HP_PER_100M)) * MONSTER_HP_MULT,
+    damage: lerp(BASE_DMG_MULT, MID_DMG_MULT, t) * (1 + Math.min(FAR_EXTRA_CAP, far * FAR_DMG_PER_100M)) * MONSTER_DMG_MULT,
     aggro: lerp(1, AGGRO_MULT_FAR, t),
     cooldown: lerp(1, COOLDOWN_MULT_FAR, t),
   };
@@ -59,21 +69,29 @@ export function difficultyAt(dist: number, boss = false): Difficulty {
 
 /** Max nearby monsters = biome maxNear × this (1 near the village, up to DENSITY_MAX far away). */
 export const DENSITY_FAR_DIST = 1400;
-export const DENSITY_MAX = 1.8;
-export const densityAt = (dist: number) => lerp(1, DENSITY_MAX, ramp(dist, CALM_RADIUS, DENSITY_FAR_DIST));
+export const DENSITY_NEAR = 1.35;
+export const DENSITY_MAX = 2.2;
+export const densityAt = (dist: number) => lerp(DENSITY_NEAR, DENSITY_MAX, ramp(dist, CALM_RADIUS, DENSITY_FAR_DIST));
+
+/** Hard cap on living common monsters within 90 m, so denser packs stay playable on mobile. */
+export const COMMON_NEAR_CAP = 28;
 
 /** Spawn attempt interval (seconds), shortened by density. */
-export const SPAWN_INTERVAL: [number, number] = [0.5, 1.1];
+export const SPAWN_INTERVAL: [number, number] = [0.28, 0.58];
 
-/** Pack size: chance of a group and its max size grow with distance. Heavy monsters stay in pairs at most. */
-export const PACK_CHANCE_FAR = 0.6;
-export const PACK_MAX = 4;
-export const PACK_MAX_HEAVY = 2;
+/** Extra slime that joins a lone spawn (was 35%). */
+export const SLIME_PAIR_CHANCE = 0.55;
+
+/** Pack size: groups can appear as soon as the player leaves the village; size grows with distance. */
+export const PACK_CHANCE_NEAR = 0.5;
+export const PACK_CHANCE_FAR = 0.78;
+export const PACK_MAX = 6;
+export const PACK_MAX_HEAVY = 3;
 export function packSize(dist: number, heavy: boolean, roll: () => number): number {
   const t = ramp(dist, CALM_RADIUS, DENSITY_FAR_DIST);
-  if (roll() > PACK_CHANCE_FAR * t) return 1;
-  const max = heavy ? PACK_MAX_HEAVY : Math.round(lerp(2, PACK_MAX, t));
-  return 2 + Math.floor(roll() * (max - 1));
+  if (roll() > lerp(PACK_CHANCE_NEAR, PACK_CHANCE_FAR, t)) return 1;
+  const max = heavy ? PACK_MAX_HEAVY : Math.round(lerp(3, PACK_MAX, t));
+  return 2 + Math.floor(roll() * Math.max(1, max - 1));
 }
 
 // ------------------------------------------------------------------ world dragons
