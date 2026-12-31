@@ -175,10 +175,8 @@ export class Game {
   mode: "select" | "playing" = "select";
   paused = false;
   time = 0;
-  /** Camera heading: forward on the ground plane is (sin yaw, cos yaw). Trails player.yaw + camLookYaw. */
+  /** Camera heading: forward on the ground plane is (sin yaw, cos yaw). */
   camYaw = Math.PI;
-  /** Temporary mouse/touch look offset from behind the player; eases back to 0 while walking. */
-  camLookYaw = 0;
   camPitch = 0.42;
   camDist = 7.5;
   shakeAmt = 0;
@@ -205,8 +203,6 @@ export class Game {
   private notifyT = 0;
   private knockT = 0;
   private dashHits = new Set<string>();
-  private lookHoldT = 0;
-  private moveIntent = false;
   private listeners = new Set<() => void>();
   private snapshot: GameSnapshot | null = null;
 
@@ -243,11 +239,10 @@ export class Game {
     this.faceTo(Math.atan2(-p.x, -p.z));
   }
 
-  /** Turns the player and snaps the camera straight behind them. */
+  /** Turns the player and snaps the camera to the same heading. */
   private faceTo(yaw: number) {
     this.player.yaw = yaw;
     this.camYaw = yaw;
-    this.camLookYaw = 0;
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -442,7 +437,6 @@ export class Game {
       this.updateLook(dt);
       if (this.mode === "playing") {
         this.updatePlayer(dt);
-        this.followPlayer(dt);
         this.updateSpawns(dt);
         this.updateDragons(dt);
         this.updateBosses();
@@ -478,26 +472,13 @@ export class Game {
       this.camDist = 11;
       return;
     }
-    if (look.dx !== 0) {
-      this.camLookYaw = angleDelta(0, this.camLookYaw - look.dx * 0.0052 * this.lookSens);
-      this.lookHoldT = LOOK_HOLD;
-    }
+    this.camYaw -= look.dx * 0.0052 * this.lookSens;
     this.camPitch = clamp(this.camPitch + look.dy * 0.0038 * this.lookSens, -0.12, 1.25);
     this.camDist = clamp(this.camDist + look.zoom * 0.008, 4, 15);
-  }
-
-  /**
-   * Camera stays attached behind the player: it trails player.yaw (plus any manual look offset) with a short
-   * exponential lag. Drag/touch look recenters once the player walks and stops looking; pointer-lock look keeps the offset.
-   */
-  private followPlayer(dt: number) {
-    this.lookHoldT = Math.max(0, this.lookHoldT - dt);
-    // Pointer-lock mouse look should keep the aimed offset; recenter only for drag/touch look.
-    if (this.moveIntent && this.lookHoldT <= 0 && !this.input.pointerLocked) {
-      this.camLookYaw *= 1 - damp(CAM_RECENTER, dt);
-    }
-    const target = this.player.yaw + this.camLookYaw;
-    this.camYaw += angleDelta(this.camYaw, target) * damp(CAM_FOLLOW, dt);
+    if (inp.isKey("ArrowLeft")) this.camYaw += 1.9 * dt;
+    if (inp.isKey("ArrowRight")) this.camYaw -= 1.9 * dt;
+    if (inp.isKey("ArrowUp")) this.camPitch = clamp(this.camPitch - 1.2 * dt, -0.12, 1.25);
+    if (inp.isKey("ArrowDown")) this.camPitch = clamp(this.camPitch + 1.2 * dt, -0.12, 1.25);
   }
 
   private updatePlayer(dt: number) {
@@ -537,15 +518,12 @@ export class Game {
     p.mana = Math.min(s.maxMana, p.mana + s.manaRegen * dt);
     if (isSafe(p.x, p.z)) p.hp = Math.min(s.maxHp, p.hp + s.maxHp * 0.06 * dt);
 
-    // Tank-style controls: x turns the character (and the attached camera), y walks along its facing.
     const mv = inp.moveVec();
-    this.moveIntent = mv.x !== 0 || mv.y !== 0;
-    if (mv.x !== 0 && !p.attacking && !p.rolling) p.yaw = angleDelta(0, p.yaw - mv.x * TURN_RATE * dt);
-    const fx = Math.sin(p.yaw);
-    const fz = Math.cos(p.yaw);
-    const fwd = mv.y < 0 ? mv.y * BACK_SPEED : mv.y;
-    const wx = fx * fwd;
-    const wz = fz * fwd;
+    const fx = Math.sin(this.camYaw);
+    const fz = Math.cos(this.camYaw);
+    const wx = -fz * mv.x + fx * mv.y;
+    const wz = fx * mv.x + fz * mv.y;
+    const mag = Math.hypot(wx, wz);
     const wet = heightAt(p.x, p.z) < -0.2 && p.onGround ? 0.6 : 1;
     const slowMult = (p.slowT > 0 ? 0.5 : 1) * wet;
     const speed = (s.speed / WALK_DIV) * slowMult;
@@ -568,6 +546,10 @@ export class Game {
         p.vx = approach(p.vx, wx * speed * k, (p.onGround ? 70 : 28) * dt);
         p.vz = approach(p.vz, wz * speed * k, (p.onGround ? 70 : 28) * dt);
       }
+      if (mag > 0.1 && !p.attacking) {
+        const target = Math.atan2(wx, wz);
+        p.yaw += angleDelta(p.yaw, target) * Math.min(1, 14 * dt);
+      }
       if (Math.hypot(p.vx, p.vz) > 0.4 && p.onGround) p.walkPhase += (Math.hypot(p.vx, p.vz) / 1.15) * dt;
 
       if (inp.consume("jump") && p.onGround) {
@@ -576,8 +558,8 @@ export class Game {
         this.audio.jump();
         this.burst(p.x, p.y + 0.1, p.z, "#e8f3d8", 4, 2.5, "circle");
       }
-      if (inp.consume("roll")) this.tryRoll(p.yaw);
-      if ((inp.consume("attack") || inp.isHeld("attack")) && !p.attacking) this.tryAttack([fx, fz]);
+      if (inp.consume("roll")) this.tryRoll(mag > 0.1 ? Math.atan2(wx, wz) : p.yaw);
+      if ((inp.consume("attack") || inp.isHeld("attack")) && !p.attacking) this.tryAttack(mag > 0.1 ? [wx / mag, wz / mag] : [fx, fz]);
     }
     if (inp.consume("skill1")) this.trySkill(0);
     if (inp.consume("skill2")) this.trySkill(1);
@@ -1825,17 +1807,6 @@ export class Game {
     );
   }
 }
-
-/** Character turn speed (rad/s) at full left/right input. */
-const TURN_RATE = 2.6;
-/** Walking backwards is slower than forwards. */
-const BACK_SPEED = 0.6;
-/** Camera yaw follow rate: high enough to stay behind the player, low enough to avoid a jarring snap. */
-const CAM_FOLLOW = 9;
-/** How fast a manual look offset recenters behind the player while walking. */
-const CAM_RECENTER = 3.5;
-/** Seconds after the last drag before the camera starts recentering. */
-const LOOK_HOLD = 0.6;
 
 function angleDelta(a: number, b: number) {
   let d = (b - a) % (Math.PI * 2);

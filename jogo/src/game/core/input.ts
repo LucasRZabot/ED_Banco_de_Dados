@@ -34,12 +34,6 @@ const KEY_UI: Record<string, UiShortcut> = {
   Escape: "close",
 };
 
-/** Rescales |v| from [dz, 1] to [0, 1] so small stick drift neither turns nor walks. */
-function deadzone(v: number, dz: number) {
-  const a = Math.abs(v);
-  return a <= dz ? 0 : (Math.sign(v) * (Math.min(1, a) - dz)) / (1 - dz);
-}
-
 /**
  * Unified input state. Keyboard, mouse and the touch HUD all write here, so the
  * game logic never cares where an action came from. Each touch control owns its
@@ -53,8 +47,6 @@ export class Input {
   lookDX = 0;
   lookDY = 0;
   zoom = 0;
-  /** True while the game canvas owns pointer lock (desktop mouse look). */
-  pointerLocked = false;
   private keys = new Set<string>();
   private held = new Set<Action>();
   private sources = new Map<Action, Set<string>>();
@@ -96,19 +88,22 @@ export class Input {
     this.queued.clear();
   }
 
-  /**
-   * Tank-style movement intent: x turns (+1 right), y walks along the facing (+1 forward). Both axes are
-   * independent so turning while walking keeps full speed. Keyboard wins over the joystick.
-   */
+  /** Movement intent in camera space: x right, y forward. Keyboard wins over the joystick. */
   moveVec(): { x: number; y: number } {
     let kx = 0;
     let ky = 0;
-    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) kx -= 1;
-    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) kx += 1;
-    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) ky += 1;
-    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) ky -= 1;
-    if (kx !== 0 || ky !== 0) return { x: kx, y: ky };
-    return { x: deadzone(this.joystickX, 0.22), y: deadzone(this.joystickY, 0.15) };
+    if (this.keys.has("KeyA")) kx -= 1;
+    if (this.keys.has("KeyD")) kx += 1;
+    if (this.keys.has("KeyW")) ky += 1;
+    if (this.keys.has("KeyS")) ky -= 1;
+    if (kx !== 0 || ky !== 0) {
+      const l = Math.hypot(kx, ky);
+      return { x: kx / l, y: ky / l };
+    }
+    const m = Math.hypot(this.joystickX, this.joystickY);
+    if (m < 0.15) return { x: 0, y: 0 };
+    const k = Math.min(1, m);
+    return { x: (this.joystickX / m) * k, y: (this.joystickY / m) * k };
   }
 
   /** Consumes accumulated look deltas. */
