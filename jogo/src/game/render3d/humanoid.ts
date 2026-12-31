@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Appearance } from "../classes/types";
+import { hostSkinnedFigure } from "./characterModels";
 import { bakeRig, buildWeapon, G, group, MaterialBag, mesh, type Figure, type FigurePose } from "./figure";
 
 const HIP_Y = 0.82;
@@ -15,6 +16,11 @@ const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
  * per-class armour pieces and a weapon. Pivots sit at joints so animation is plain rotation.
  */
 export function buildHumanoid(look: Appearance, accent = "#9fd8ff"): Figure {
+  return hostSkinnedFigure(buildProceduralHumanoid(look, accent), look, accent);
+}
+
+/** Low-poly fallback used until a CC0 skin loads, and whenever that file is missing. */
+function buildProceduralHumanoid(look: Appearance, accent = "#9fd8ff"): Figure {
   const bag = new MaterialBag();
   const root = group();
   const body = group();

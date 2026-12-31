@@ -2,9 +2,14 @@ import type { AttrKey, Attributes } from "../stats/attributes";
 
 export type WeaponType = "fists" | "sword" | "daggers" | "staff" | "bow" | "club" | "axe";
 
+/** CC0 skinned GLB used in the 3D view. Missing files keep the procedural humanoid. */
+export type CharacterSkin = "rogue" | "warrior" | "wizard" | "ranger" | "monk" | "cleric" | "merchant" | "hunter";
+
 /** Visual description consumed by the procedural humanoid renderer. */
 export interface Appearance {
   skin: string;
+  /** Optional 3D skin. The 2D portrait still uses the colours below. */
+  model?: CharacterSkin;
   hair?: string;
   hood?: string;
   hat?: { color: string; band: string };

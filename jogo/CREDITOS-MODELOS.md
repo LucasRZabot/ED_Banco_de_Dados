@@ -25,6 +25,28 @@ O código da biblioteca real-3d-models é MIT (Copyright (c) 2026 Chris Wu); só
 
 Tamanho no repositório: cerca de 1,4 MB em `src/assets/models/` e 1,2 MB em `public/models/env/`.
 
+## Personagens (skins)
+
+Modelos rigados e animados encontrados pelo índice free-3d-assets da CodePawl (`https://assets.codepawl.com/mcp`). Todos são **CC0 1.0**. Ficam em `public/models/characters/`. O humanoid procedural permanece como fallback se o arquivo faltar.
+
+Os GLB `web` da CodePawl para o RPG Character Pack e para a Animated Woman vieram sem UV e sem textura. As classes e a Bia/Tomé foram reexportadas no Blender a partir do pacote original CC0 do Quaternius ([OpenGameArt](https://opengameart.org/content/lowpoly-rpg-characters)), com as texturas PNG do próprio pacote. O mercador usa o GLB da CodePawl, que já traz cores por material. A caçadora usa Casual Female do [Ultimate Animated Character Pack](https://opengameart.org/content/animated-characters-pack), também CC0. O fator de cor Skin desse pacote sai quase preto no arquivo original; o GLB da Lia mantém a malha e as animações e usa a paleta da caçadora (pele, camisa verde e calça marrom).
+
+| Arquivo | Uso no jogo | Modelo de origem | Autor | Licença | Triângulos |
+|---|---|---|---|---|---|
+| `rogue.glb` | Assassino | [Rogue](https://quaternius.com/packs/rpgcharacters.html) | Quaternius | CC0 1.0 | 2.326 |
+| `warrior.glb` | Guerreiro | [Warrior](https://quaternius.com/packs/rpgcharacters.html) | Quaternius | CC0 1.0 | 5.402 |
+| `wizard.glb` | Mago | [Wizard](https://quaternius.com/packs/rpgcharacters.html) | Quaternius | CC0 1.0 | 5.376 |
+| `ranger.glb` | Arqueiro | [Ranger](https://quaternius.com/packs/rpgcharacters.html) | Quaternius | CC0 1.0 | 3.806 |
+| `monk.glb` | Ferreira Bia | [Monk](https://quaternius.com/packs/rpgcharacters.html) | Quaternius | CC0 1.0 | 6.714 |
+| `cleric.glb` | Alquimista Tomé | [Cleric](https://quaternius.com/packs/rpgcharacters.html) | Quaternius | CC0 1.0 | 5.104 |
+| `merchant.glb` | Mercador Zé | [Male Casual](https://quaternius.com/packs/animatedmen.html) | Quaternius | CC0 1.0 | 1.854 |
+| `hunter.glb` | Caçadora Lia | Casual Female, Ultimate Animated Character Pack | Quaternius | CC0 1.0 | 6.624 |
+
+Tamanho extra no repositório: cerca de 9 MB em `public/models/characters/`.
+
 ## Não usados
 
 - **OpenGame Game Character Database** (personagens com animações Mixamo): a [licença](https://github.com/opengamehq/game-character-database/blob/main/LICENSE.md) proíbe redistribuir os arquivos, e este repositório é público, então nenhum GLB/FBX do OpenGame foi commitado. O jogo só traz o carregador em `src/game/render3d/monsterModels.ts`. Um GLB colocado à mão em `public/models/monsters/<tipo>.glb` é tocado em Médio/Alto; sem o arquivo, o monstro procedural continua. Veja o README dessa pasta.
+- **real-3d-models / pessoas** (`realistic_person`, `chinese_warrior`, `man_character`, `medieval_knight_armor` e semelhantes): CC0, mas são malhas estáticas sem esqueleto nem clipes idle/walk/attack/die, então não substituem os personagens jogáveis.
+- **0 A.D.** (arqueiros, mercadores): licença CC BY-SA 3.0, share-alike; ficaram de fora em favor dos packs CC0.
+- **Kenney Mini Characters**: CC0 e animados, mas a escala chibi (~0,8 unidade) destoa dos humanoides do jogo.

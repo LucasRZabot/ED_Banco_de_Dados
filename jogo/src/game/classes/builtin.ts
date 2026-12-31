@@ -84,6 +84,7 @@ const classes: ClassDef[] = [
     ],
     appearance: {
       skin: SKIN,
+      model: "rogue",
       hood: "#26262c",
       tunic: "#2d2d34",
       tunicShade: "#1f1f25",
@@ -137,6 +138,7 @@ const classes: ClassDef[] = [
     ],
     appearance: {
       skin: SKIN,
+      model: "warrior",
       hair: "#3a2418",
       tunic: "#c0392b",
       tunicShade: "#962d22",
@@ -193,6 +195,7 @@ const classes: ClassDef[] = [
     ],
     appearance: {
       skin: SKIN,
+      model: "wizard",
       hair: "#e9e9ef",
       hat: { color: "#3e4fb8", band: "#f2c94c" },
       tunic: "#3f64d6",
@@ -249,6 +252,7 @@ const classes: ClassDef[] = [
     ],
     appearance: {
       skin: SKIN,
+      model: "ranger",
       hood: "#2f8f4e",
       tunic: "#3a9a5a",
       tunicShade: "#2b7444",
