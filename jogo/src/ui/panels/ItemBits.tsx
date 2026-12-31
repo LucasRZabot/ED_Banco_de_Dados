@@ -1,3 +1,4 @@
+import { abilityFor } from "../../game/loot/abilities";
 import { RARITY_INFO, WEAPON_NAMES, type Item } from "../../game/loot/items";
 import { ATTR_INFO, type AttrKey } from "../../game/stats/attributes";
 import { ItemIcon } from "../art";
@@ -27,6 +28,8 @@ export function itemLines(item: Item): string[] {
   if (item.type === "armor") lines.push(`Armadura · +${item.hpBonus} Vida`);
   if (item.type === "trinket") lines.push("Acessório");
   for (const [k, v] of Object.entries(item.bonus ?? {})) if (v) lines.push(`+${v} ${ATTR_INFO[k as AttrKey].label}`);
+  const ability = abilityFor(item);
+  if (ability) lines.push(`Habilidade: ${ability.name}`);
   return lines;
 }
 

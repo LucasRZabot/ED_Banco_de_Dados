@@ -197,36 +197,63 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
         </button>
       )}
 
-      {s.classId !== "aldeao" && !mobile && (
+      {!mobile && (s.classId !== "aldeao" || s.itemSkills.weapon || s.itemSkills.armor || s.itemSkills.trinket) && (
         <div className="pointer-events-auto absolute bottom-10 left-1/2 flex -translate-x-1/2 gap-2" data-testid="skill-bar">
-          {s.skills.map((sk, i) => (
-            <button
-              key={sk.name}
-              data-testid={`skill-${i + 1}`}
-              onClick={() => {
-                const action = i === 0 ? "skill1" : "skill2";
-                game.input.press(action, "hud");
-                game.input.release(action, "hud");
-              }}
-              className="relative flex h-14 w-14 flex-col items-center justify-center overflow-hidden rounded-2xl text-white glass"
-              title={`${sk.name} (${i + 1})`}
-            >
-              {sk.cd > 0 && (
-                <span
-                  className="pointer-events-none absolute inset-0"
-                  style={{ background: `conic-gradient(rgba(15,25,45,0.55) ${sk.cd * 360}deg, transparent 0deg)` }}
-                />
-              )}
-              <span className="relative text-[10px] font-black">{i + 1}</span>
-              <span className="relative max-w-[52px] truncate px-0.5 text-[8px] font-bold leading-tight">{sk.name}</span>
-            </button>
-          ))}
+          {s.classId !== "aldeao" &&
+            s.skills.map((sk, i) => (
+              <button
+                key={sk.name}
+                data-testid={`skill-${i + 1}`}
+                onClick={() => {
+                  const action = i === 0 ? "skill1" : "skill2";
+                  game.input.press(action, "hud");
+                  game.input.release(action, "hud");
+                }}
+                className="relative flex h-14 w-14 flex-col items-center justify-center overflow-hidden rounded-2xl text-white glass"
+                title={`${sk.name} (${i + 1})`}
+              >
+                {sk.cd > 0 && (
+                  <span
+                    className="pointer-events-none absolute inset-0"
+                    style={{ background: `conic-gradient(rgba(15,25,45,0.55) ${sk.cd * 360}deg, transparent 0deg)` }}
+                  />
+                )}
+                <span className="relative text-[10px] font-black">{i + 1}</span>
+                <span className="relative max-w-[52px] truncate px-0.5 text-[8px] font-bold leading-tight">{sk.name}</span>
+              </button>
+            ))}
+          {(
+            [
+              ["weapon", "3", "item-skill", s.itemSkills.weapon],
+              ["armor", "4", "armor-skill", s.itemSkills.armor],
+              ["trinket", "5", "trinket-skill", s.itemSkills.trinket],
+            ] as const
+          ).map(([slot, key, testId, sk]) =>
+            sk ? (
+              <button
+                key={slot}
+                data-testid={testId}
+                onClick={() => game.useItemSkill(slot)}
+                className="relative flex h-14 w-14 flex-col items-center justify-center overflow-hidden rounded-2xl text-white glass"
+                title={`${sk.name} (${key})`}
+              >
+                {sk.cd > 0 && (
+                  <span
+                    className="pointer-events-none absolute inset-0"
+                    style={{ background: `conic-gradient(rgba(15,25,45,0.55) ${sk.cd * 360}deg, transparent 0deg)` }}
+                  />
+                )}
+                <span className="relative text-[10px] font-black">{key}</span>
+                <span className="relative max-w-[52px] truncate px-0.5 text-[8px] font-bold leading-tight">{sk.name}</span>
+              </button>
+            ) : null,
+          )}
         </div>
       )}
 
       {finePointer && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/30 px-3 py-1 text-[11px] font-bold text-white/90 backdrop-blur-sm">
-          W/S ou ↑/↓ andar · A/D ou ←/→ girar · Clique na tela p/ girar câmera (Esc solta) · Espaço pular · J/Clique atacar · 1/2 habilidades · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
+          W/S ou ↑/↓ andar · A/D ou ←/→ girar · Clique na tela p/ girar câmera (Esc solta) · Espaço pular · J/Clique atacar · 1/2 habilidades · 3/4/5 item · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
         </div>
       )}
     </div>

@@ -55,6 +55,8 @@ export class Player {
   slowT = 0;
   potionCd = 0;
   skillCd: [number, number] = [0, 0];
+  /** Remaining cooldown (seconds) of equipped item abilities. */
+  itemSkillCd = { weapon: 0, armor: 0, trinket: 0 };
   warcryT = 0;
   poisonT = 0;
   shieldHp = 0;

@@ -17,6 +17,10 @@ import {
   respecCost,
   scaledSpawnChance,
   SPAWN_INTERVAL,
+  STAFF_AOE_DAMAGE,
+  STAFF_AOE_RADIUS,
+  STAFF_SKILL_DAMAGE_MULT,
+  STAFF_SKILL_RADIUS,
   XP_GAIN_MULT,
 } from "./balance";
 import { getClass, hasClass } from "./classes/registry";
@@ -29,6 +33,7 @@ import { MONSTERS, scaledMonsterLevel, WILD_DRAGONS } from "./entities/monsterDe
 import { Player } from "./entities/player";
 import type { FloatText, LootDrop, Monster, Npc, Particle, Projectile } from "./entities/types";
 import { Inventory, POTION_PRICE, sellPrice, type InventoryData } from "./inventory/inventory";
+import { abilityFor, type ItemAbility, type ItemSkillSlot } from "./loot/abilities";
 import { makeRandomEquipment, makeWeapon, rollDrops, rollRarity } from "./loot/generate";
 import { formatMoney, RARITY_INFO, rarityAtLeast, type Item } from "./loot/items";
 import { questDef, type QuestDef } from "./quests/defs";
@@ -288,6 +293,7 @@ export class Game {
     this.player.prestige = 1;
     this.player.attrPoints = 0;
     this.player.skillCd = [0, 0];
+    this.player.itemSkillCd = { weapon: 0, armor: 0, trinket: 0 };
     this.player.warcryT = 0;
     this.player.poisonT = 0;
     this.player.shieldHp = 0;
@@ -327,6 +333,7 @@ export class Game {
       this.player.prestige = prestigeOf(d);
       this.player.attrPoints = Number.isFinite(d.attrPoints) ? Math.max(0, Math.floor(d.attrPoints)) : 0;
       this.player.skillCd = [0, 0];
+      this.player.itemSkillCd = { weapon: 0, armor: 0, trinket: 0 };
       this.player.warcryT = 0;
       this.player.poisonT = 0;
       this.player.shieldHp = 0;
@@ -506,6 +513,9 @@ export class Game {
     p.potionCd = Math.max(0, p.potionCd - dt);
     p.skillCd[0] = Math.max(0, p.skillCd[0] - dt);
     p.skillCd[1] = Math.max(0, p.skillCd[1] - dt);
+    p.itemSkillCd.weapon = Math.max(0, p.itemSkillCd.weapon - dt);
+    p.itemSkillCd.armor = Math.max(0, p.itemSkillCd.armor - dt);
+    p.itemSkillCd.trinket = Math.max(0, p.itemSkillCd.trinket - dt);
     p.warcryT = Math.max(0, p.warcryT - dt);
     p.poisonT = Math.max(0, p.poisonT - dt);
     p.happyT = Math.max(0, p.happyT - dt);
@@ -571,6 +581,9 @@ export class Game {
     }
     if (inp.consume("skill1")) this.trySkill(0);
     if (inp.consume("skill2")) this.trySkill(1);
+    if (inp.consume("itemSkill")) this.tryItemSkill("weapon");
+    if (inp.consume("armorSkill")) this.tryItemSkill("armor");
+    if (inp.consume("trinketSkill")) this.tryItemSkill("trinket");
     if (inp.consume("potion")) this.usePotion();
     if (inp.consume("interact")) this.interact();
 
@@ -900,11 +913,12 @@ export class Game {
         color: spec.color,
         damage: amount,
         crit,
-        pierce: spec.pierce,
+        pierce: this.staffBasicAttack() ? 0 : spec.pierce,
         gravity: grav,
         life: (a.range * RNG + 6) / speed + 0.25,
         knockback: a.knockback,
         hit: new Set(),
+        splash: this.staffBasicAttack() ? STAFF_AOE_RADIUS : undefined,
       });
       if (spec.kind === "orb") this.burst(sx, sy, sz, spec.color, 6, 3, "spark");
     }
@@ -1233,6 +1247,7 @@ export class Game {
           if (Math.hypot(pr.x - p.x, pr.z - p.z) < 2.6 && p.y < ground + 1.4) this.damagePlayer(pr.damage, pr.x, pr.z);
         }
         if (pr.kind === "fireball") this.explodeFireball(pr);
+        else if (pr.owner === "player" && pr.splash) this.explodeSplash(pr, pr.kind === "orb" ? STAFF_AOE_DAMAGE : 0.7);
         continue;
       }
       if (pr.owner === "player") {
@@ -1245,6 +1260,11 @@ export class Game {
           this.damageMonster(m, pr.damage, pr.crit, pr.vx / sp, pr.vz / sp, pr.knockback);
           if (pr.kind === "fireball") {
             this.explodeFireball(pr);
+            pr.life = 0;
+            break;
+          }
+          if (pr.splash) {
+            this.explodeSplash(pr, pr.kind === "orb" ? STAFF_AOE_DAMAGE : 0.7);
             pr.life = 0;
             break;
           }
@@ -1278,6 +1298,149 @@ export class Game {
       const nx = d < 0.001 ? 0 : (m.x - pr.x) / d;
       const nz = d < 0.001 ? 1 : (m.z - pr.z) / d;
       this.damageMonster(m, Math.round(pr.damage * 0.7), pr.crit, nx, nz, pr.knockback);
+    }
+  }
+
+  /** Splash at the projectile impact. Monsters already in `pr.hit` are skipped. */
+  private explodeSplash(pr: Projectile, frac: number) {
+    const radius = pr.splash ?? STAFF_AOE_RADIUS;
+    const color = pr.kind === "orb" ? pr.color : "#c9a227";
+    this.burst(pr.x, pr.y, pr.z, color, 16, 7, "spark");
+    this.burst(pr.x, pr.y, pr.z, "#d8f4ff", 1, 0, "ring");
+    this.shake(5);
+    const splash = Math.max(1, Math.round(pr.damage * frac));
+    for (const m of this.monsters) {
+      if (m.dead || pr.hit.has(m.id)) continue;
+      const d = Math.hypot(m.x - pr.x, m.z - pr.z);
+      if (d > radius + m.radius) continue;
+      pr.hit.add(m.id);
+      const nx = d < 0.001 ? 0 : (m.x - pr.x) / d;
+      const nz = d < 0.001 ? 1 : (m.z - pr.z) / d;
+      this.damageMonster(m, splash, pr.crit, nx, nz, pr.knockback);
+    }
+  }
+
+  private staffBasicAttack() {
+    const w = this.inventory.equipped.weapon;
+    return w?.weaponType === "staff" || this.player.cls.appearance.weapon === "staff";
+  }
+
+  equippedAbility(slot: ItemSkillSlot): ItemAbility | null {
+    const item = this.inventory.equipped[slot];
+    return item ? abilityFor(item) : null;
+  }
+
+  /** HUD / inventory entry point. Safe to call while a panel is open. */
+  useItemSkill(slot: ItemSkillSlot) {
+    this.tryItemSkill(slot);
+    this.notify();
+  }
+
+  private tryItemSkill(slot: ItemSkillSlot) {
+    const p = this.player;
+    if (p.dead || this.mode !== "playing") return;
+    const ability = this.equippedAbility(slot);
+    if (!ability) return;
+    if (p.itemSkillCd[slot] > 0) return;
+    if (p.stamina < ability.staminaCost || p.mana < ability.manaCost) {
+      if (ability.manaCost && p.mana < ability.manaCost) this.floatText(p.x, p.y + 2.4, p.z, "SEM MANA", "#8fd0ff", 16);
+      return;
+    }
+    p.stamina -= ability.staminaCost;
+    p.mana -= ability.manaCost;
+    if (ability.staminaCost) p.staminaDelay = 0.5;
+    p.itemSkillCd[slot] = ability.cooldown;
+    this.castItemSkill(ability.id);
+    this.toast(ability.name, p.cls.accent);
+  }
+
+  private castItemSkill(id: string) {
+    const p = this.player;
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
+    if (id === "staff_burst") {
+      const { amount, crit } = this.rollDamage(STAFF_SKILL_DAMAGE_MULT);
+      const aim = this.aimTarget([fx, fz], 16);
+      const x = aim ? aim.x : p.x + fx * 6;
+      const z = aim ? aim.z : p.z + fz * 6;
+      const y = (aim ? aim.y : p.y) + 0.8;
+      this.explodeAt(x, y, z, STAFF_SKILL_RADIUS, amount, crit, 220, "#6cc8ff");
+      return;
+    }
+    if (id === "bow_blast") {
+      const { amount, crit } = this.rollDamage(1.35);
+      this.projectiles.push({
+        id: uid("p"),
+        owner: "player",
+        kind: "arrow",
+        x: p.x + fx * 0.9,
+        y: p.y + 1.35,
+        z: p.z + fz * 0.9,
+        vx: fx * 32,
+        vy: 0.8,
+        vz: fz * 32,
+        radius: 0.32,
+        color: "#c9a227",
+        damage: amount,
+        crit,
+        pierce: 0,
+        gravity: 4,
+        life: 1.8,
+        knockback: 200,
+        hit: new Set(),
+        splash: 2.8,
+      });
+      return;
+    }
+    if (id === "sword_cleave" || id === "axe_sweep" || id === "dagger_flurry" || id === "fist_combo") {
+      const mult = id === "sword_cleave" ? 1.7 : id === "axe_sweep" ? 1.45 : id === "dagger_flurry" ? 1.15 : 1.25;
+      const reach = id === "dagger_flurry" || id === "fist_combo" ? 2.6 : 3.6;
+      const minDot = id === "axe_sweep" ? -0.15 : 0.15;
+      const { amount, crit } = this.rollDamage(mult);
+      let hits = 0;
+      for (const m of this.monsters) {
+        if (m.dead) continue;
+        const dx = m.x - p.x;
+        const dz = m.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d - m.radius > reach) continue;
+        const dot = d < 0.001 ? 1 : (dx * fx + dz * fz) / d;
+        if (dot < minDot) continue;
+        this.damageMonster(m, amount, crit, fx, fz, 260);
+        hits++;
+      }
+      this.burst(p.x + fx * 1.4, p.y + 1.1, p.z + fz * 1.4, p.cls.accent, hits ? 14 : 6, 6, "spark");
+      if (hits) this.shake(6);
+      return;
+    }
+    if (id === "club_smash") {
+      const { amount, crit } = this.rollDamage(1.5);
+      this.explodeAt(p.x + fx * 1.6, p.y + 0.4, p.z + fz * 1.6, 3.2, amount, crit, 300, "#c9a227");
+      return;
+    }
+    if (id === "armor_pulse") {
+      p.shieldHp = Math.max(p.shieldHp, Math.round(p.stats.maxHp * 0.28));
+      this.burst(p.x, p.y + 1.1, p.z, "#d0d8e8", 16, 4, "spark");
+      return;
+    }
+    if (id === "trinket_bless") {
+      p.hp = Math.min(p.stats.maxHp, p.hp + p.stats.maxHp * 0.12);
+      if (p.cls.usesMana) p.mana = Math.min(p.stats.maxMana, p.mana + p.stats.maxMana * 0.18);
+      this.burst(p.x, p.y + 1.2, p.z, "#ffd76a", 18, 4, "spark");
+    }
+  }
+
+  private explodeAt(x: number, y: number, z: number, radius: number, amount: number, crit: boolean, knockback: number, color: string) {
+    this.burst(x, y, z, color, 22, 8, "spark");
+    this.burst(x, y, z, "#ffffff", 1, 0, "ring");
+    this.shake(8);
+    for (const m of this.monsters) {
+      if (m.dead) continue;
+      const d = Math.hypot(m.x - x, m.z - z);
+      if (d > radius + m.radius) continue;
+      const nx = d < 0.001 ? 0 : (m.x - x) / d;
+      const nz = d < 0.001 ? 1 : (m.z - z) / d;
+      this.damageMonster(m, amount, crit, nx, nz, knockback);
     }
   }
 
@@ -1707,6 +1870,11 @@ export interface GameSnapshot {
   canPrestige: boolean;
   respecCost: number;
   skills: [{ name: string; cd: number; max: number }, { name: string; cd: number; max: number }];
+  itemSkills: {
+    weapon: { name: string; description: string; cd: number; max: number } | null;
+    armor: { name: string; description: string; cd: number; max: number } | null;
+    trinket: { name: string; description: string; cd: number; max: number } | null;
+  };
   hp: number;
   maxHp: number;
   stamina: number;
@@ -1761,6 +1929,16 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
   const tracked = g.quests.tracked();
   const sellPrices: Record<string, number> = {};
   for (const it of g.inventory.items) sellPrices[it.uid] = sellPrice(it);
+  const itemSkillSnap = (slot: ItemSkillSlot) => {
+    const ability = g.equippedAbility(slot);
+    if (!ability) return null;
+    return {
+      name: ability.name,
+      description: ability.description,
+      cd: ability.cooldown > 0 ? p.itemSkillCd[slot] / ability.cooldown : 0,
+      max: ability.cooldown,
+    };
+  };
   return {
     version,
     mode: g.mode,
@@ -1778,6 +1956,11 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
       { name: p.cls.skills[0].name, cd: p.cls.skills[0].cooldown > 0 ? p.skillCd[0] / p.cls.skills[0].cooldown : 0, max: p.cls.skills[0].cooldown },
       { name: p.cls.skills[1].name, cd: p.cls.skills[1].cooldown > 0 ? p.skillCd[1] / p.cls.skills[1].cooldown : 0, max: p.cls.skills[1].cooldown },
     ],
+    itemSkills: {
+      weapon: itemSkillSnap("weapon"),
+      armor: itemSkillSnap("armor"),
+      trinket: itemSkillSnap("trinket"),
+    },
     hp: Math.ceil(p.hp),
     maxHp: p.stats.maxHp,
     stamina: p.stamina,

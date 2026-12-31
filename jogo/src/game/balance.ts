@@ -177,3 +177,20 @@ export function scaledSpawnChance(dist: number, playerLevel: number, prestige: n
   const powerT = Math.min(1, Math.max(0, (playerThreat(playerLevel, prestige) - 18) / 220));
   return Math.min(0.82, distT * (0.12 + 0.7 * powerT));
 }
+
+// ------------------------------------------------------------------ staff basic attack (area)
+
+/**
+ * Staff basic attack (Mage, and any equipped staff): the orb explodes at the impact
+ * point. Radius is metres on the ground plane. Nearby monsters take
+ * `STAFF_AOE_DAMAGE` of the orb's rolled damage; the monster that was hit directly
+ * already took the full orb damage and is not hit again by the splash.
+ */
+export const STAFF_AOE_RADIUS = 2.6;
+/** Splash damage as a fraction of the staff orb's rolled hit (0–1). */
+export const STAFF_AOE_DAMAGE = 0.65;
+
+/** Staff item skill "Explosão Arcana": larger burst than the basic orb splash. */
+export const STAFF_SKILL_RADIUS = 3.8;
+/** Item-skill burst damage as a multiplier of the player's rolled base damage. */
+export const STAFF_SKILL_DAMAGE_MULT = 1.55;
