@@ -175,8 +175,9 @@ export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2, smoot
 }
 
 /**
- * Indexed terrain for Médio/Alto: shared vertices, `computeVertexNormals()`, then border normals replaced by a
- * finite difference of `heightAt` so neighbouring chunks light the same way. Skirts stay, to hide LOD cracks.
+ * Indexed terrain for Médio/Alto (`fx >= 1`): shared vertices, `computeVertexNormals()`, then border normals replaced by a
+ * finite difference of `heightAt` so neighbouring chunks light the same way. The material keeps `flatShading` only at `fx === 0`.
+ * Skirts stay, to hide LOD cracks.
  */
 function buildSmoothChunk(cx: number, cz: number, lod: 0 | 1 | 2): THREE.BufferGeometry {
   const n = CELLS[lod];
