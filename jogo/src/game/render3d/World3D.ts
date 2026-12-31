@@ -9,6 +9,7 @@ import type { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import type { FxTier } from "../settings";
 import { CHUNK, getChunkProps, pruneChunkProps, resetChunkProps, type Prop, type PropKind } from "../world/props";
 import { getWorldSeed } from "../world/terrain";
+import { ExternalProps } from "./externalProps";
 
 type Lod = 0 | 1 | 2;
 
@@ -64,6 +65,8 @@ const ROCK_A = new THREE.Color("#a3a8b0");
 const ROCK_B = new THREE.Color("#6f7683");
 const STONE_A = new THREE.Color("#e0d6bb");
 const STONE_B = new THREE.Color("#b9ae92");
+const WOOD_A = new THREE.Color("#ffffff");
+const WOOD_B = new THREE.Color("#d9cbb4");
 const GRASS_A = new THREE.Color("#7fd04c");
 const GRASS_B = new THREE.Color("#4aa83c");
 const FLOWERS = ["#ff7aa8", "#ffe14d", "#ffffff", "#9d7bff", "#ff9a4d"].map((c) => new THREE.Color(c));
@@ -186,6 +189,7 @@ export class World3D {
   private reflectionSize = new THREE.Vector2(1, 1);
   private sets = new Map<string, KindSet>();
   private structures: Structures | null = null;
+  private ext: ExternalProps;
   private seed = -1;
   private centre = { cx: 1e9, cz: 1e9 };
   private order: { cx: number; cz: number; d: number }[] = [];
@@ -251,6 +255,8 @@ export class World3D {
     mk("flower", g.flower, "grass", 1600);
     mk("column", g.column, "prop", 400);
     mk("wall", g.wall, "prop", 400);
+    this.ext = new ExternalProps(() => (this.dirty = true));
+    this.group.add(this.ext.group);
 
     this.waterGeo = new THREE.PlaneGeometry(WATER_SIZE, WATER_SIZE, WATER_SEG, WATER_SEG);
     this.waterGeo.rotateX(-Math.PI / 2);
@@ -507,6 +513,7 @@ export class World3D {
       }
     }
     this.structures?.update(t);
+    if (this.ext.stale(this.level, this.shadowTier > 0)) this.dirty = true;
 
     const now = performance.now();
     const lv = this.lastView;
@@ -534,6 +541,7 @@ export class World3D {
 
   private rebuildInstances() {
     for (const s of this.sets.values()) s.count = 0;
+    this.ext.begin(this.level, this.shadowTier > 0);
     const o = this.opts;
     const { cx, cz } = this.centre;
     const view = this.view;
@@ -553,6 +561,7 @@ export class World3D {
       if (s.mesh.instanceColor) s.mesh.instanceColor.needsUpdate = true;
       total += s.count;
     }
+    total += this.stats.byKind.external = this.ext.end();
     this.stats.instances = total;
   }
 
@@ -580,6 +589,7 @@ export class World3D {
         break;
       }
       case "pine": {
+        if (lod === 0 && p.y <= 16 && this.ext.push("pine", true, p.x, p.y, p.z, p.rot, s * 0.85, this.tmpC.setScalar(0.9 + p.tint * 0.2))) break;
         const c = this.tmpC.copy(PINE_A).lerp(PINE_B, p.tint);
         if (p.y > 16) c.lerp(SNOW, Math.min(0.85, (p.y - 16) / 14));
         this.push(`pine${lod}`, p, s, s * (0.95 + p.tint * 0.2), s, c);
@@ -609,6 +619,14 @@ export class World3D {
       case "wall":
         this.push("wall", p, s, s * (0.6 + p.tint * 0.5), s, this.tmpC.copy(STONE_A).lerp(STONE_B, p.tint));
         break;
+      case "barrel":
+      case "crate": {
+        if (lod === 2) break;
+        const alt = p.tint > 0.6;
+        const id = kind === "barrel" ? (alt ? "barrel_b" : "barrel") : alt ? "crate_long" : "crate";
+        this.ext.push(id, lod === 0, p.x, p.y, p.z, p.rot, s, this.tmpC.copy(WOOD_A).lerp(WOOD_B, p.tint));
+        break;
+      }
     }
   }
 
@@ -616,6 +634,7 @@ export class World3D {
     for (const c of this.chunks.values()) this.removeChunk(c);
     this.chunks.clear();
     this.structures?.dispose();
+    this.ext.dispose();
     this.disposed = true;
     this.sets.forEach((s) => s.mesh.dispose());
     this.disposables.forEach((d) => d.dispose());

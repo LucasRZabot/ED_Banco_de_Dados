@@ -4,18 +4,19 @@ import { SPD } from "../entities/monsterAI";
 import type { LootDrop, Monster, Npc, Projectile } from "../entities/types";
 import { Player } from "../entities/player";
 import type { Game } from "../Game";
-import { RARITY_INFO } from "../loot/items";
+import { RARITY_INFO, type Rarity } from "../loot/items";
 import { MONSTER_LOOKS } from "../render/monsters";
 import { biomeAt, heightAt } from "../world/terrain";
 import type { BiomeId } from "../world/biomes";
 import { buildDragon, buildGolem, DRAGON_LOOKS, buildSlime, buildWolf } from "./creatures";
-import { IDLE_POSE, type Figure, type FigurePose } from "./figure";
+import { IDLE_POSE, swapInModel, weaponModel, type Figure, type FigurePose } from "./figure";
 import { buildHumanoid } from "./humanoid";
 import { Overlay } from "./overlay";
 import { Sky, SUN_DIR } from "./sky";
 import type { PostFX } from "./post";
 import { FX, makeAlphaTexture, registerGlow, RENDER, setGlow, surface } from "./shaders";
 import { METAL } from "./figure";
+import type { ModelId } from "./externalModels";
 import { CELL, GpuParticles } from "./particles";
 import { PRESET_STEP, QUALITY_STEPS, type FxTier, type QualityPref } from "../settings";
 import { DETAIL_LAYER, World3D, type ViewInfo } from "./World3D";
@@ -60,6 +61,9 @@ const AMBIENT: Record<BiomeId, [number, number, number]> = {
   ruinas: [0, 0.2, 0.7],
   montanhas: [1, 0, 0.1],
 };
+
+/** Dropped swords show a finer blade the rarer they are. */
+const LOOT_SWORDS: Record<Rarity, ModelId> = { comum: "saber", incomum: "saber", raro: "katana", epico: "katana", lendario: "estoc" };
 
 /** Sun shadow map per heavy tier: texture size and half extent (metres) of the area around the player it covers. */
 const SHADOW: Record<FxTier, { size: number; extent: number }> = { 0: { size: 1024, extent: 30 }, 1: { size: 1024, extent: 30 }, 2: { size: 2048, extent: 44 } };
@@ -474,15 +478,28 @@ export class Scene3D {
         lid.position.y = 0.25;
         const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.05), gold);
         clasp.position.set(0, 0.2, 0.31);
-        o.add(body, lid, clasp);
+        const chest = new THREE.Group();
+        chest.add(body, lid, clasp);
+        o.add(chest);
         o.scale.setScalar(1.3);
+        swapInModel(chest, "chest", { y: -0.25, dispose: true });
       } else {
         const gem = new THREE.Mesh(
           new THREE.OctahedronGeometry(0.28, 0),
           registerGlow(surface(RENDER.level, { color, emissive: color, emissiveIntensity: 0.55 }, { roughness: 0.15, metalness: 0.1, clearcoat: 1, iridescence: 0.8 }), 1.6),
         );
         gem.scale.set(1, 1.35, 1);
-        o.add(gem);
+        const model = l.item.weaponType ? weaponModel(l.item.weaponType, LOOT_SWORDS[l.item.rarity]) : null;
+        if (model) {
+          const holder = new THREE.Group();
+          holder.add(gem);
+          holder.rotation.x = -Math.PI / 2;
+          holder.position.y = -0.35;
+          holder.scale.setScalar(0.75);
+          gem.position.z = 0.45;
+          o.add(holder);
+          swapInModel(holder, model, { dispose: true });
+        } else o.add(gem);
       }
       const beam = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.3, 4, 8, 1, true),
@@ -504,7 +521,7 @@ export class Scene3D {
     o.traverse((c) => {
       const m = c as THREE.Mesh;
       if (m.isMesh) {
-        m.geometry.dispose();
+        if (!m.userData.sharedModel) m.geometry.dispose();
         (m.material as THREE.Material).dispose();
       }
     });

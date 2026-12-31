@@ -10,9 +10,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 600,
     rolldownOptions: {
       output: {
-        // Post-processing passes and the water Reflector stay out of the shared three chunk: they load only with Médio/Alto.
+        // Post-processing passes, the water Reflector and the GLTF loader stay out of the shared three chunk: they load on demand.
         codeSplitting: {
-          groups: [{ name: "three", test: /node_modules[\\/]three[\\/](?!examples[\\/]jsm[\\/](postprocessing|shaders|objects)[\\/])/, priority: 20 }],
+          groups: [{ name: "three", test: /node_modules[\\/]three[\\/](?!examples[\\/]jsm[\\/](postprocessing|shaders|objects|loaders|libs)[\\/])/, priority: 20 }],
         },
       },
     },

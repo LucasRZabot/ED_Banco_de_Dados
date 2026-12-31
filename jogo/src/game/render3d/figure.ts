@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { WeaponType } from "../classes/types";
 import { addRimLight, registerGlow, RENDER, surface, type PbrOpts, type Surface } from "./shaders";
+import { getModel, loadModel, nearVariant, sharedMesh, type ModelId, type ModelPart } from "./externalModels";
 
 THREE.ColorManagement.enabled = false;
 
@@ -198,7 +199,47 @@ export const shadeHex = (hex: string, k: number) => {
 
 // ------------------------------------------------------------------ weapons
 
-export function buildWeapon(type: WeaponType, color: string | undefined, accent: string, bag: MaterialBag, second = false): THREE.Group | null {
+const WEAPON_MODELS: Partial<Record<WeaponType, ModelId>> = { sword: "estoc", daggers: "dagger", club: "hammer" };
+
+/** CC0 model that replaces the procedural weapon, if there is one for this type. */
+export const weaponModel = (type: WeaponType, pick?: ModelId): ModelId | null => (type === "sword" && pick ? pick : WEAPON_MODELS[type] ?? null);
+
+/**
+ * Swaps the procedural stand-in inside `w` for a CC0 model once its file is loaded (immediately when it already is).
+ * The material is cloned so a colour can tint it; geometry stays shared. `dispose` frees what the stand-in owned.
+ */
+export function swapInModel(w: THREE.Group, id: ModelId, opts: { tint?: string; y?: number; track?: (m: THREE.Material) => void; dispose?: boolean } = {}) {
+  const level = RENDER.level;
+  const variant = nearVariant(level);
+  const apply = (parts: ModelPart[] | null | undefined) => {
+    if (!parts || RENDER.level !== level) return;
+    if (opts.dispose)
+      w.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.isMesh && !m.userData.sharedModel) {
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+        }
+      });
+    w.clear();
+    for (const part of parts) {
+      const m = sharedMesh(part);
+      const mat = part.material.clone() as THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
+      if (opts.tint) mat.color.lerp(new THREE.Color(opts.tint), 0.35);
+      opts.track?.(mat);
+      m.material = mat;
+      m.position.y = opts.y ?? 0;
+      m.castShadow = true;
+      w.add(m);
+    }
+    w.userData.model = id;
+  };
+  const ready = getModel(id, variant);
+  if (ready) apply(ready);
+  else loadModel(id, variant).then(apply);
+}
+
+export function buildWeapon(type: WeaponType, color: string | undefined, accent: string, bag: MaterialBag, second = false, pick?: ModelId): THREE.Group | null {
   const w = group();
   const metal = bag.mat(color ?? "#c9d0d8", {}, METAL);
   const wood = bag.mat(color ?? "#7a4f2a");
@@ -256,5 +297,7 @@ export function buildWeapon(type: WeaponType, color: string | undefined, accent:
     default:
       return null;
   }
+  const model = weaponModel(type, pick);
+  if (model) swapInModel(w, model, { tint: color, track: (m) => bag.track(m) });
   return w;
 }

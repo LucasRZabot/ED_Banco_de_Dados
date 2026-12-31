@@ -1,0 +1,129 @@
+[
+  {
+    "id": "barrel",
+    "src": "Barrel_01",
+    "srcTris": 2682,
+    "tris": 1000,
+    "files": {
+      "flat": 18900,
+      "far": 4456,
+      "pbr": 43820
+    },
+    "flatTris": 1000,
+    "farTris": 147
+  },
+  {
+    "id": "barrel_b",
+    "src": "barrel_03",
+    "srcTris": 1473,
+    "tris": 899,
+    "files": {
+      "flat": 17336,
+      "far": 4020,
+      "pbr": 33436
+    },
+    "flatTris": 899,
+    "farTris": 119
+  },
+  {
+    "id": "crate",
+    "src": "wooden_crate_01",
+    "srcTris": 6576,
+    "tris": 1200,
+    "files": {
+      "flat": 20736,
+      "far": 8024,
+      "pbr": 39424
+    },
+    "flatTris": 1200,
+    "farTris": 328
+  },
+  {
+    "id": "crate_long",
+    "src": "wooden_crate_02",
+    "srcTris": 5176,
+    "tris": 1200,
+    "files": {
+      "flat": 19684,
+      "far": 6528,
+      "pbr": 42180
+    },
+    "flatTris": 1200,
+    "farTris": 259
+  },
+  {
+    "id": "chest",
+    "src": "treasure_chest",
+    "srcTris": 11998,
+    "tris": 1996,
+    "files": {
+      "flat": 34180,
+      "pbr": 68312
+    },
+    "flatTris": 1996
+  },
+  {
+    "id": "pine",
+    "src": "pine_tree",
+    "srcTris": 3142,
+    "tris": 1599,
+    "files": {
+      "pbr": 34324
+    }
+  },
+  {
+    "id": "saber",
+    "src": "wooden_handle_saber",
+    "srcTris": 4031,
+    "tris": 1200,
+    "files": {
+      "flat": 20824,
+      "pbr": 36124
+    },
+    "flatTris": 1200
+  },
+  {
+    "id": "katana",
+    "src": "antique_katana_01",
+    "srcTris": 6670,
+    "tris": 1200,
+    "files": {
+      "flat": 16108,
+      "pbr": 36032
+    },
+    "flatTris": 1200
+  },
+  {
+    "id": "estoc",
+    "src": "antique_estoc",
+    "srcTris": 8246,
+    "tris": 1499,
+    "files": {
+      "flat": 26340,
+      "pbr": 52016
+    },
+    "flatTris": 1499
+  },
+  {
+    "id": "dagger",
+    "src": "ornate_medieval_dagger",
+    "srcTris": 6290,
+    "tris": 1199,
+    "files": {
+      "flat": 20712,
+      "pbr": 43836
+    },
+    "flatTris": 1199
+  },
+  {
+    "id": "hammer",
+    "src": "ornate_war_hammer",
+    "srcTris": 5192,
+    "tris": 1500,
+    "files": {
+      "flat": 26444,
+      "pbr": 45456
+    },
+    "flatTris": 1500
+  }
+]

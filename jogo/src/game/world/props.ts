@@ -3,7 +3,7 @@ import { biomeAt, getWaypoints, getWorldSeed, heightAt, slopeAt, WATER_LEVEL } f
 
 export const CHUNK = 32;
 
-export type PropKind = "oak" | "pine" | "rock" | "bush" | "grass" | "flower" | "column" | "wall";
+export type PropKind = "oak" | "pine" | "rock" | "bush" | "grass" | "flower" | "column" | "wall" | "barrel" | "crate";
 
 export interface Prop {
   kind: PropKind;
@@ -171,6 +171,7 @@ function generate(cx: number, cz: number): ChunkProps {
       if (r < 0.34) add("column", x, h, z, 0.9 + rr * 0.6, 0.7);
       else if (r < 0.62) add("wall", x, h, z, 0.9 + rr * 0.7, 1.6);
       else if (r < 0.8) add("rock", x, h, z, 0.8 + rr * 0.9, 0.9);
+      else if (r < 0.92 && slope < 0.45) add(rr < 0.5 ? "barrel" : "crate", x, h, z, 1 + rr * 0.25, 0.5);
     } else if (b === "montanhas") {
       if (r < 0.55 || slope > 0.7) add("rock", x, h - 0.2, z, 1 + rr * 2, 0.9);
     } else if (b !== "vila" && r < 0.22) add("rock", x, h, z, 0.6 + rr * 0.9, 0.9);
@@ -192,7 +193,50 @@ function generate(cx: number, cz: number): ChunkProps {
     else if (r < dense + 0.1) add("flower", x, h, z, 0.8 + rnd() * 0.5);
   });
 
+  // Abandoned supplies in the forest: a crate with a barrel beside it
+  attempt(2, (x, z, h, slope) => {
+    if (biomeAt(x, z) !== "floresta" || h < 1.2 || slope > 0.35 || blocked(x, z, 2) || rnd() > 0.35) return;
+    add("crate", x, h, z, 1, 0.5);
+    const a = rnd() * Math.PI * 2;
+    const bx = x + Math.cos(a) * 1.1;
+    const bz = z + Math.sin(a) * 1.1;
+    add("barrel", bx, heightAt(bx, bz), bz, 1, 0.4);
+  });
+
+  dressStructures(x0, z0, add);
+
   return { props, colliders };
+}
+
+/** Barrels and crates by the village houses, the market stall and the camp tents, in the structure's local frame. */
+const DRESSING: Partial<Record<Structure["kind"], [PropKind, number, number][]>> = {
+  house: [
+    ["barrel", 3.7, 1.6],
+    ["barrel", 3.75, 0.7],
+    ["crate", -3.8, 1.2],
+  ],
+  stall: [
+    ["crate", -2.4, 0.6],
+    ["crate", 2.4, 0.2],
+    ["barrel", 2.5, 1.3],
+  ],
+  tent: [["crate", 2.3, 1.2]],
+  campfire: [["barrel", 2.2, -1.6]],
+};
+
+function dressStructures(x0: number, z0: number, add: (kind: PropKind, x: number, y: number, z: number, s: number, collide?: number) => void) {
+  for (const st of structures().list) {
+    const spots = DRESSING[st.kind];
+    if (!spots || st.x < x0 || st.x >= x0 + CHUNK || st.z < z0 || st.z >= z0 + CHUNK) continue;
+    const c = Math.cos(st.rot);
+    const sn = Math.sin(st.rot);
+    spots.forEach(([kind, lx, lz], i) => {
+      if (st.kind === "house" && (st.variant + i) % 3 === 2) return;
+      const x = st.x + lx * c + lz * sn;
+      const z = st.z - lx * sn + lz * c;
+      add(kind, x, heightAt(x, z), z, 1, kind === "barrel" ? 0.38 : 0.5);
+    });
+  }
 }
 
 /** Pushes a circle out of nearby solid props. Returns the corrected position. */

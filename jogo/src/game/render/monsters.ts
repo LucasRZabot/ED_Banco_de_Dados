@@ -43,6 +43,7 @@ export const MONSTER_LOOKS: Record<string, Appearance> = {
     belt: "#2a1d14",
     weapon: "sword",
     weaponColor: "#b9c0c8",
+    weaponModel: "saber",
   },
   esqueleto: {
     skin: "#efe9dc",
@@ -54,6 +55,7 @@ export const MONSTER_LOOKS: Record<string, Appearance> = {
     boots: "#e8e2d4",
     weapon: "sword",
     weaponColor: "#a8a08c",
+    weaponModel: "katana",
   },
   cavaleiro: {
     skin: "#d79a6c",

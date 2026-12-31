@@ -180,7 +180,7 @@ export function buildHumanoid(look: Appearance, accent = "#9fd8ff"): Figure {
   // ---- weapon
   const weaponHold = look.weapon;
   if (weaponHold !== "fists") {
-    const wpn = buildWeapon(weaponHold, look.weaponColor, accent, bag);
+    const wpn = buildWeapon(weaponHold, look.weaponColor, accent, bag, false, look.weaponModel);
     if (wpn) {
       if (weaponHold === "bow") {
         wpn.rotation.x = 1.3;
