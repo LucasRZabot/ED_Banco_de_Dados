@@ -81,6 +81,17 @@ export default function App() {
   useEffect(() => {
     (window as unknown as { __game?: Game }).__game = game;
   }, [game]);
+  useEffect(() => {
+    const unlock = () => game.unlockAudio();
+    window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
+    window.addEventListener("touchstart", unlock, { capture: true, passive: true });
+    window.addEventListener("keydown", unlock, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("touchstart", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+    };
+  }, [game]);
   return (
     <GameContext.Provider value={game}>
       <div className="fixed inset-0 overflow-hidden">

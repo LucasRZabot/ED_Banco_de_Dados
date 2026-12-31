@@ -15,6 +15,7 @@ import {
   XP_GAIN_MULT,
 } from "./balance";
 import { getClass, hasClass } from "./classes/registry";
+import { SoundEngine } from "./core/audio";
 import { Emitter } from "./core/events";
 import { Input } from "./core/input";
 import { approach, chance, clamp, damp, pickWeighted, rand, randInt, uid } from "./core/math";
@@ -102,6 +103,7 @@ const tmp = { x: 0, z: 0 };
 
 export class Game {
   readonly input = new Input();
+  readonly audio = new SoundEngine();
   readonly events = new Emitter<GameEvents>();
   readonly player = new Player();
   readonly inventory = new Inventory();
@@ -153,10 +155,12 @@ export class Game {
 
   constructor() {
     this.applySeed(urlSeed() ?? storedSeed());
+    this.audio.setMuted(this.settings.muted);
     this.player.setClass("aldeao", this.inventory);
     this.placeAtWaypoint("acampamento", 0);
     this.quests.onComplete = (def) => {
       this.events.emit("questComplete", def.id);
+      this.audio.questComplete();
       this.toast(`Missão concluída: ${def.title}`, "#ffd76a");
       this.notify();
     };
@@ -246,6 +250,7 @@ export class Game {
       this.discovered = new Set(d.discovered);
       this.bossesDefeated = new Set(d.bossesDefeated);
       if (d.settings) this.settings = applyUrlSettings(sanitizeSettings(d.settings));
+      this.audio.setMuted(this.settings.muted);
       this.monsters = [];
       this.mode = "playing";
       this.toast("Jornada retomada", "#9fd8ff");
@@ -291,8 +296,17 @@ export class Game {
     this.updateSettings({ [key]: on });
   }
 
+  setMuted(muted: boolean) {
+    this.updateSettings({ muted });
+  }
+
+  unlockAudio() {
+    this.audio.unlock();
+  }
+
   private updateSettings(next: Partial<GameSettings>) {
     this.settings = { ...this.settings, ...next };
+    this.audio.setMuted(this.settings.muted);
     storeSettings(this.settings);
     this.save();
     this.notify();
@@ -447,6 +461,7 @@ export class Game {
       if (inp.consume("jump") && p.onGround) {
         p.vy = PLAYER_JUMP;
         p.onGround = false;
+        this.audio.jump();
         this.burst(p.x, p.y + 0.1, p.z, "#e8f3d8", 4, 2.5, "circle");
       }
       if (inp.consume("roll")) this.tryRoll(p.yaw);
@@ -508,6 +523,7 @@ export class Game {
     p.rollCd = Player.ROLL_COOLDOWN;
     p.invulnT = Math.max(p.invulnT, Player.ROLL_TIME);
     p.attackT = -1;
+    this.audio.roll();
   }
 
   /** Nearest living monster in front of the given direction, used as aim assist. */
@@ -551,6 +567,7 @@ export class Game {
     p.attackHit = false;
     p.combo++;
     p.attackCd = a.cooldown / p.stats.attackSpeed;
+    this.audio.attack(p.cls.appearance.weapon);
   }
 
   private rollDamage(mult = 1) {
@@ -646,6 +663,7 @@ export class Game {
       if (m.state === "windup") m.state = "chase";
     }
     m.squash = 0.25;
+    this.audio.hit(crit);
     this.floatText(
       m.x + rand(-0.4, 0.4),
       m.y + m.height + 0.5,
@@ -711,6 +729,7 @@ export class Game {
     if (gained) {
       this.levelUpT = 2.6;
       this.events.emit("levelUp", this.player.level);
+      this.audio.levelUp();
       const p = this.player;
       this.burst(p.x, p.y + 1, p.z, "#ffd76a", 36, 7, "spark");
       this.burst(p.x, p.y + 0.1, p.z, "#ffe9a8", 1, 0, "ring");
@@ -737,6 +756,7 @@ export class Game {
     this.knockT = 0.18;
     p.attackT = -1;
     this.floatText(p.x, p.y + p.height + 0.5, p.z, `-${dmg}`, "#ff5a5a", 22);
+    this.audio.playerHurt();
     this.burst(p.x, p.y + 1.2, p.z, "#ff8a8a", 10, 5, "circle");
     this.shake(6);
     if (opts.slow) {
@@ -791,6 +811,7 @@ export class Game {
     p.slowT = 0;
     this.gooT = 0;
     this.floatText(p.x, p.y + p.height + 0.5, p.z, `+${heal}`, "#6dff8e", 22);
+    this.audio.potion();
     this.burst(p.x, p.y + 1, p.z, "#6dff8e", 18, 4, "spark");
   }
 
@@ -1029,9 +1050,11 @@ export class Game {
     if (l.kind === "coins") {
       const amount = Math.round(l.amount * (1 + p.stats.luck * 0.01));
       this.inventory.coins += amount;
+      this.audio.coin();
       this.floatText(p.x, p.y + p.height + 0.9, p.z, `+${formatMoney(amount)}`, "#ffd23f", 16);
     } else if (l.kind === "potion") {
       this.inventory.potions += l.amount;
+      this.audio.potion();
       this.toast("+1 Poção de Vida", "#ff7a9a");
     } else if (l.item) {
       if (!this.inventory.add(l.item)) {
@@ -1375,6 +1398,7 @@ export interface GameSnapshot {
   motionBlur: boolean;
   volumetric: boolean;
   reflections: boolean;
+  muted: boolean;
   discovered: string[];
   bossesDefeated: string[];
   toasts: Toast[];
@@ -1438,6 +1462,7 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
     motionBlur: g.settings.motionBlur,
     volumetric: g.settings.volumetric,
     reflections: g.settings.reflections,
+    muted: g.settings.muted,
     discovered: [...g.discovered],
     bossesDefeated: [...g.bossesDefeated],
     toasts: [...g.toasts],

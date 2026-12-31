@@ -52,6 +52,22 @@ export function OptionsPanel({ onClose }: { onClose: () => void }) {
         })}
       </div>
       <p className="mt-2 text-[12px] font-bold text-white/90 text-outline">{CHOICES.find((c) => c.id === s.quality)?.hint}</p>
+      <div className="mt-3 text-sm font-black tracking-wide text-white text-outline">ÁUDIO</div>
+      <button
+        role="switch"
+        aria-checked={!s.muted}
+        data-testid="toggle-muted"
+        onClick={() => game.setMuted(!s.muted)}
+        className="mt-2 flex w-full items-center justify-between gap-2 rounded-2xl bg-white/15 px-3 py-2 text-left ring-2 ring-white/30 transition hover:bg-white/25 active:scale-[0.98]"
+      >
+        <span>
+          <span className="block text-sm font-black text-white text-outline">SOM</span>
+          <span className="block text-[11px] font-bold text-white/85 text-outline">Efeitos sonoros do combate e da exploração</span>
+        </span>
+        <span className={`relative h-6 w-11 shrink-0 rounded-full transition ${!s.muted ? "bg-sky-500" : "bg-slate-900/40"}`}>
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${!s.muted ? "left-[22px]" : "left-0.5"}`} />
+        </span>
+      </button>
       <div className="mt-3 text-sm font-black tracking-wide text-white text-outline">EFEITOS (MÉDIO E ALTO)</div>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         {TOGGLES.map((t) => (
