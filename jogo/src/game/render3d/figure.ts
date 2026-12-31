@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { WeaponType } from "../classes/types";
+import { addRimLight, registerGlow, RENDER, surface, type PbrOpts, type Surface } from "./shaders";
 
 THREE.ColorManagement.enabled = false;
 
@@ -79,13 +80,18 @@ export const G = {
 };
 
 /** Owns a set of per-figure materials so hit flashes only tint this one character. */
+/** Default look of character parts: matte, with a soft cloth sheen on Alto. */
+const CLOTH: PbrOpts = { roughness: 0.72, sheen: 0.55 };
+/** Blades, buckles and crowns. */
+export const METAL: PbrOpts = { roughness: 0.32, metalness: 0.75, clearcoat: 0.5 };
+
 export class MaterialBag {
-  private list: THREE.MeshLambertMaterial[] = [];
+  private list: Surface[] = [];
   private extra: THREE.Material[] = [];
   private geos: THREE.BufferGeometry[] = [];
 
-  owns(m: THREE.Material | THREE.Material[]): m is THREE.MeshLambertMaterial {
-    return !Array.isArray(m) && this.list.includes(m as THREE.MeshLambertMaterial);
+  owns(m: THREE.Material | THREE.Material[]): m is Surface {
+    return !Array.isArray(m) && this.list.includes(m as Surface);
   }
 
   trackGeometry(g: THREE.BufferGeometry) {
@@ -93,14 +99,15 @@ export class MaterialBag {
     return g;
   }
 
-  mat(color: string, opts: THREE.MeshLambertMaterialParameters = {}) {
-    const m = new THREE.MeshLambertMaterial({ color, flatShading: true, ...opts });
+  mat(color: string, opts: THREE.MeshLambertMaterialParameters = {}, pbr: PbrOpts = CLOTH) {
+    const m = addRimLight(surface(RENDER.level, { color, ...opts }, pbr));
+    m.userData.pbr = pbr;
     this.list.push(m);
     return m;
   }
 
   glow(color: string) {
-    const m = new THREE.MeshBasicMaterial({ color });
+    const m = registerGlow(new THREE.MeshBasicMaterial({ color }), 1.8);
     this.extra.push(m);
     return m;
   }
@@ -128,15 +135,18 @@ export class MaterialBag {
  */
 export function bakeRig(root: THREE.Object3D, bag: MaterialBag, keep: ReadonlySet<THREE.Object3D>) {
   const visit = (node: THREE.Object3D) => {
-    const buckets = new Map<THREE.Side, THREE.Mesh[]>();
+    const buckets = new Map<string, THREE.Mesh[]>();
     for (const c of node.children) {
       const m = c as THREE.Mesh;
       if (!m.isMesh || keep.has(m) || !bag.owns(m.material)) continue;
-      const side = (m.material as THREE.MeshLambertMaterial).side;
-      if (!buckets.has(side)) buckets.set(side, []);
-      buckets.get(side)!.push(m);
+      const mat = m.material as Surface;
+      const k = `${mat.side}|${JSON.stringify(mat.userData.pbr ?? {})}`;
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k)!.push(m);
     }
-    for (const [side, meshes] of buckets) {
+    for (const meshes of buckets.values()) {
+      const first = meshes[0].material as Surface;
+      const side = first.side;
       if (meshes.length < 2) continue;
       const parts = meshes.map((m) => {
         m.updateMatrix();
@@ -145,7 +155,7 @@ export function bakeRig(root: THREE.Object3D, bag: MaterialBag, keep: ReadonlySe
         const flat = g.index ? g.toNonIndexed() : g;
         flat.deleteAttribute("uv");
         flat.deleteAttribute("normal");
-        const c = (m.material as THREE.MeshLambertMaterial).color;
+        const c = (m.material as Surface).color;
         const n = flat.attributes.position.count;
         const arr = new Float32Array(n * 3);
         for (let i = 0; i < n; i++) {
@@ -161,7 +171,7 @@ export function bakeRig(root: THREE.Object3D, bag: MaterialBag, keep: ReadonlySe
       if (!merged) continue;
       bag.trackGeometry(merged);
       for (const m of meshes) node.remove(m);
-      node.add(new THREE.Mesh(merged, bag.mat("#ffffff", { vertexColors: true, side })));
+      node.add(new THREE.Mesh(merged, bag.mat("#ffffff", { vertexColors: true, side }, first.userData.pbr)));
     }
     for (const c of [...node.children]) if (!(c as THREE.Mesh).isMesh) visit(c);
   };
@@ -190,7 +200,7 @@ export const shadeHex = (hex: string, k: number) => {
 
 export function buildWeapon(type: WeaponType, color: string | undefined, accent: string, bag: MaterialBag, second = false): THREE.Group | null {
   const w = group();
-  const metal = bag.mat(color ?? "#c9d0d8");
+  const metal = bag.mat(color ?? "#c9d0d8", {}, METAL);
   const wood = bag.mat(color ?? "#7a4f2a");
   const dark = bag.mat("#3a2a1a");
   switch (type) {

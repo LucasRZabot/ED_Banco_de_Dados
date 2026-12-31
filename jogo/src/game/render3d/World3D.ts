@@ -1,7 +1,11 @@
 import * as THREE from "three";
-import { colored, lambert, merge, place } from "./geo";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { colored, merge, place } from "./geo";
 import { buildChunkGeometry } from "./terrainMesh";
 import { Structures } from "./structures";
+import { grassMaterial, makeAlphaTexture, propMaterial, reflectiveWaterShader, terrainMaterial, treeMaterial, waterMaterial, type Surface } from "./shaders";
+import type { Reflector } from "three/examples/jsm/objects/Reflector.js";
+import type { FxTier } from "../settings";
 import { CHUNK, getChunkProps, pruneChunkProps, resetChunkProps, type Prop, type PropKind } from "../world/props";
 import { getWorldSeed } from "../world/terrain";
 
@@ -14,7 +18,13 @@ interface Chunk {
   mesh: THREE.Mesh;
 }
 
+type Role = "tree" | "prop" | "grass" | "bush";
+
+/** Small foliage lives on this layer so the planar reflection (which renders layer 0 only) skips it. */
+export const DETAIL_LAYER = 1;
+
 interface KindSet {
+  role: Role;
   mesh: THREE.InstancedMesh;
   count: number;
   cap: number;
@@ -127,15 +137,23 @@ function propGeometries() {
   return { oak0, oak1, oak2, pine0, pine1, pine2, rock0, rock1, rock2, bush0, bush1, grass0, grass1, flower, column, wall };
 }
 
-/** Lambert material whose instance colour only tints vertices flagged in the `tintMask` attribute. */
-function treeMaterial() {
-  const m = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float tintMask;")
-      .replace("#include <color_vertex>", "#include <color_vertex>\n#ifdef USE_INSTANCING_COLOR\nvColor.rgb = color * mix(vec3(1.0), instanceColor.rgb, tintMask);\n#endif");
-  };
-  return m;
+/** Two crossed alpha-tested quads, used for grass on the PBR tiers instead of the solid blade cones. */
+function grassCardGeometry(w: number, h: number) {
+  const a = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0);
+  const b = a.clone().rotateY(Math.PI / 2);
+  const out = mergeGeometries([a, b], false)!;
+  a.dispose();
+  b.dispose();
+  return out;
+}
+
+interface MaterialSet {
+  chunk: Surface;
+  tree: Surface;
+  prop: Surface;
+  grass: Surface;
+  grassCard: Surface;
+  bush: Surface;
 }
 
 const WATER_SIZE = 960;
@@ -153,7 +171,15 @@ export class World3D {
   readonly group = new THREE.Group();
   readonly water: THREE.Mesh;
   private chunks = new Map<string, Chunk>();
-  private chunkMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  private mats: MaterialSet[];
+  private chunkMat: Surface;
+  private level: FxTier = 0;
+  private grassSolid: THREE.BufferGeometry[] = [];
+  private grassCards: THREE.BufferGeometry[];
+  private reflector: Reflector | null = null;
+  private reflectorLoading = false;
+  private reflectionScale = 0;
+  private reflectionSize = new THREE.Vector2(1, 1);
   private sets = new Map<string, KindSet>();
   private structures: Structures | null = null;
   private seed = -1;
@@ -164,9 +190,11 @@ export class World3D {
   private lastView = { x: 1e9, z: 1e9, fx: 0, fz: 1 };
   private view: ViewInfo | null = null;
   private waterGeo: THREE.PlaneGeometry;
-  private waterBase: Float32Array;
   private waterScale = 1;
+  private shadowTier: FxTier = 0;
   private disposables: (THREE.BufferGeometry | THREE.Material)[] = [];
+  private textures: THREE.Texture[] = [];
+  private disposed = false;
   private tmpM = new THREE.Matrix4();
   private tmpQ = new THREE.Quaternion();
   private tmpP = new THREE.Vector3();
@@ -177,53 +205,131 @@ export class World3D {
 
   constructor(private opts: WorldOptions) {
     const g = propGeometries();
-    const treeMat = treeMaterial();
-    const white = lambert("#ffffff");
-    this.disposables.push(this.chunkMat, treeMat, white, ...Object.values(g));
-    const mk = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, cap: number) => {
-      const m = new THREE.InstancedMesh(geo, mat, cap);
+    const blades = makeAlphaTexture("grass");
+    this.mats = ([0, 1] as FxTier[]).map((l) => ({
+      chunk: terrainMaterial(l),
+      tree: treeMaterial(l),
+      prop: propMaterial(l),
+      grass: grassMaterial(l),
+      grassCard: grassMaterial(l, 0.3, 2.3, blades),
+      bush: grassMaterial(l, 0.05, 1.6),
+    }));
+    this.chunkMat = this.mats[0].chunk;
+    this.grassCards = [grassCardGeometry(1.1, 0.9), grassCardGeometry(1.3, 0.8)];
+    this.grassSolid = [g.grass0, g.grass1];
+    this.disposables.push(...this.mats.flatMap((m) => Object.values(m)), ...this.grassCards, ...Object.values(g));
+    this.textures.push(blades);
+    const mk = (name: string, geo: THREE.BufferGeometry, role: Role, cap: number) => {
+      const m = new THREE.InstancedMesh(geo, this.mats[0][role], cap);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
       m.count = 0;
       m.frustumCulled = false;
+      m.receiveShadow = true;
+      if (role === "grass") m.layers.set(DETAIL_LAYER);
       this.group.add(m);
-      this.sets.set(name, { mesh: m, count: 0, cap });
+      this.sets.set(name, { role, mesh: m, count: 0, cap });
     };
-    mk("oak0", g.oak0, treeMat, 900);
-    mk("oak1", g.oak1, treeMat, 1600);
-    mk("oak2", g.oak2, treeMat, 2400);
-    mk("pine0", g.pine0, treeMat, 900);
-    mk("pine1", g.pine1, treeMat, 1600);
-    mk("pine2", g.pine2, treeMat, 2400);
-    mk("rock0", g.rock0, white, 500);
-    mk("rock1", g.rock1, white, 800);
-    mk("rock2", g.rock2, white, 1200);
-    mk("bush0", g.bush0, white, 600);
-    mk("bush1", g.bush1, white, 1400);
-    mk("grass0", g.grass0, white, 5000);
-    mk("grass1", g.grass1, white, 6000);
-    mk("flower", g.flower, white, 1600);
-    mk("column", g.column, white, 400);
-    mk("wall", g.wall, white, 400);
+    mk("oak0", g.oak0, "tree", 900);
+    mk("oak1", g.oak1, "tree", 1600);
+    mk("oak2", g.oak2, "tree", 2400);
+    mk("pine0", g.pine0, "tree", 900);
+    mk("pine1", g.pine1, "tree", 1600);
+    mk("pine2", g.pine2, "tree", 2400);
+    mk("rock0", g.rock0, "prop", 500);
+    mk("rock1", g.rock1, "prop", 800);
+    mk("rock2", g.rock2, "prop", 1200);
+    mk("bush0", g.bush0, "bush", 600);
+    mk("bush1", g.bush1, "bush", 1400);
+    mk("grass0", g.grass0, "grass", 5000);
+    mk("grass1", g.grass1, "grass", 6000);
+    mk("flower", g.flower, "grass", 1600);
+    mk("column", g.column, "prop", 400);
+    mk("wall", g.wall, "prop", 400);
 
     this.waterGeo = new THREE.PlaneGeometry(WATER_SIZE, WATER_SIZE, WATER_SEG, WATER_SEG);
     this.waterGeo.rotateX(-Math.PI / 2);
-    this.waterBase = (this.waterGeo.attributes.position.array as Float32Array).slice();
-    const waterMat = new THREE.MeshPhongMaterial({
-      color: "#3fa9e6",
-      transparent: true,
-      opacity: 0.74,
-      flatShading: true,
-      shininess: 90,
-      specular: new THREE.Color("#bfe9ff"),
-      depthWrite: false,
-    });
+    const waterMat = waterMaterial();
     this.disposables.push(this.waterGeo, waterMat);
     this.water = new THREE.Mesh(this.waterGeo, waterMat);
     this.water.renderOrder = 2;
     this.water.frustumCulled = false;
     this.group.add(this.water);
     this.fitWater();
+  }
+
+  /**
+   * Picks which instanced sets render into the sun's shadow map. Only the near detail levels cast (the shadow camera
+   * covers a few chunks around the player), which keeps the extra depth pass cheap.
+   */
+  setShadowTier(tier: FxTier) {
+    if (tier === this.shadowTier) return;
+    this.shadowTier = tier;
+    for (const [name, s] of this.sets) {
+      const near = name.endsWith("0") || name === "column" || name === "wall";
+      s.mesh.castShadow = tier > 0 && !name.startsWith("grass") && name !== "flower" && (near || (tier === 2 && name.endsWith("1") && !name.startsWith("bush")));
+    }
+    this.structures?.setShadows(tier > 0);
+  }
+
+  /** Material level: 0 = Lambert with solid grass blades, 1+ = PBR with alpha-tested grass cards. */
+  setLevel(tier: FxTier) {
+    const lvl = tier > 0 ? 1 : 0;
+    if (lvl === this.level) return;
+    this.level = lvl as FxTier;
+    const mats = this.mats[lvl];
+    this.chunkMat = mats.chunk;
+    for (const c of this.chunks.values()) c.mesh.material = mats.chunk;
+    for (const [name, s] of this.sets) {
+      const card = lvl > 0 && (name === "grass0" || name === "grass1");
+      s.mesh.material = card ? mats.grassCard : mats[s.role];
+      if (name === "grass0" || name === "grass1") s.mesh.geometry = (card ? this.grassCards : this.grassSolid)[name === "grass0" ? 0 : 1];
+    }
+    this.structures?.setLevel(this.level);
+    const water = this.water.material as THREE.MeshPhongMaterial;
+    water.defines = lvl > 0 ? { FX_RIPPLES: "" } : {};
+    water.needsUpdate = true;
+  }
+
+  /**
+   * Planar reflection on the water: `scale` is the render-target size relative to the canvas (0 turns it off and
+   * brings back the cheap fresnel water). The Reflector module is loaded on first use.
+   */
+  setReflection(scale: number, width: number, height: number, fog: THREE.Fog, sunDir: THREE.Vector3) {
+    this.reflectionScale = scale;
+    this.reflectionSize.set(Math.max(64, Math.round(width * scale)), Math.max(64, Math.round(height * scale)));
+    if (scale > 0 && !this.reflector && !this.reflectorLoading) {
+      this.reflectorLoading = true;
+      import("three/examples/jsm/objects/Reflector.js").then(({ Reflector }) => {
+        if (this.disposed) return;
+        const r = new Reflector(this.waterGeo, {
+          textureWidth: this.reflectionSize.x,
+          textureHeight: this.reflectionSize.y,
+          clipBias: 0.02,
+          multisample: 0,
+          color: "#2f8fd0",
+          shader: reflectiveWaterShader(fog, sunDir),
+        });
+        const mat = r.material as THREE.ShaderMaterial;
+        mat.transparent = true;
+        mat.depthWrite = false;
+        r.renderOrder = 2;
+        r.frustumCulled = false;
+        this.reflector = r;
+        this.group.add(r);
+        this.applyReflection();
+      });
+    }
+    this.applyReflection();
+  }
+
+  private applyReflection() {
+    const on = this.reflectionScale > 0 && !!this.reflector;
+    this.water.visible = !on;
+    if (!this.reflector) return;
+    this.reflector.visible = on;
+    const rt = this.reflector.getRenderTarget();
+    if (on && (rt.width !== this.reflectionSize.x || rt.height !== this.reflectionSize.y)) rt.setSize(this.reflectionSize.x, this.reflectionSize.y);
   }
 
   get options(): Readonly<WorldOptions> {
@@ -252,6 +358,8 @@ export class World3D {
     resetChunkProps();
     this.structures?.dispose();
     this.structures = new Structures();
+    this.structures.setShadows(this.shadowTier > 0);
+    this.structures.setLevel(this.level);
     this.group.add(this.structures.group);
     this.seed = getWorldSeed();
     this.centre = { cx: 1e9, cz: 1e9 };
@@ -278,6 +386,7 @@ export class World3D {
     if (old) this.removeChunk(old);
     const mesh = new THREE.Mesh(buildChunkGeometry(cx, cz, lod), this.chunkMat);
     mesh.frustumCulled = true;
+    mesh.receiveShadow = true;
     this.group.add(mesh);
     getChunkProps(cx, cz);
     this.chunks.set(k, { cx, cz, lod, mesh });
@@ -352,7 +461,16 @@ export class World3D {
 
     const cell = (WATER_SIZE / WATER_SEG) * this.waterScale;
     this.water.position.set(Math.round(view.x / cell) * cell, 0, Math.round(view.z / cell) * cell);
-    this.animateWater(t);
+    if (this.reflector) {
+      this.reflector.position.copy(this.water.position);
+      this.reflector.scale.copy(this.water.scale);
+      const u = (this.reflector.material as THREE.ShaderMaterial).uniforms;
+      const fog = u.fogColor && (this.group.parent as THREE.Scene | null)?.fog;
+      if (fog instanceof THREE.Fog) {
+        u.fogNear.value = fog.near;
+        u.fogFar.value = fog.far;
+      }
+    }
     this.structures?.update(t);
 
     const now = performance.now();
@@ -366,20 +484,6 @@ export class World3D {
       Object.assign(lv, { x: view.x, z: view.z, fx: view.fx, fz: view.fz });
     }
     this.stats.chunks = this.chunks.size;
-  }
-
-  private animateWater(t: number) {
-    const pos = this.waterGeo.attributes.position as THREE.BufferAttribute;
-    const base = this.waterBase;
-    const k = this.waterScale;
-    const ox = this.water.position.x;
-    const oz = this.water.position.z;
-    for (let i = 0; i < pos.count; i++) {
-      const x = base[i * 3] * k + ox;
-      const z = base[i * 3 + 2] * k + oz;
-      pos.setY(i, Math.sin(x * 0.11 + t * 1.3) * 0.11 + Math.sin(z * 0.15 - t * 1.7) * 0.09 + Math.sin((x + z) * 0.07 + t) * 0.08 - 0.05);
-    }
-    pos.needsUpdate = true;
   }
 
   /** True when the chunk can be on screen (with slack for camera turns until the next rebuild). */
@@ -477,8 +581,11 @@ export class World3D {
     for (const c of this.chunks.values()) this.removeChunk(c);
     this.chunks.clear();
     this.structures?.dispose();
+    this.disposed = true;
     this.sets.forEach((s) => s.mesh.dispose());
     this.disposables.forEach((d) => d.dispose());
+    this.textures.forEach((t) => t.dispose());
+    this.reflector?.dispose();
     this.group.removeFromParent();
   }
 }

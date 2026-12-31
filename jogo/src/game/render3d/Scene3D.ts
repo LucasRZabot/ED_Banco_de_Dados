@@ -6,14 +6,19 @@ import { Player } from "../entities/player";
 import type { Game } from "../Game";
 import { RARITY_INFO } from "../loot/items";
 import { MONSTER_LOOKS } from "../render/monsters";
-import { heightAt } from "../world/terrain";
+import { biomeAt, heightAt } from "../world/terrain";
+import type { BiomeId } from "../world/biomes";
 import { buildDragon, buildGolem, buildSlime, buildWolf } from "./creatures";
 import { IDLE_POSE, type Figure, type FigurePose } from "./figure";
 import { buildHumanoid } from "./humanoid";
 import { Overlay } from "./overlay";
-import { Sky } from "./sky";
-import { PRESET_STEP, QUALITY_STEPS, type QualityPref } from "../settings";
-import { World3D, type ViewInfo } from "./World3D";
+import { Sky, SUN_DIR } from "./sky";
+import type { PostFX } from "./post";
+import { FX, makeAlphaTexture, registerGlow, RENDER, setGlow, surface } from "./shaders";
+import { METAL } from "./figure";
+import { CELL, GpuParticles } from "./particles";
+import { PRESET_STEP, QUALITY_STEPS, type FxTier, type QualityPref } from "../settings";
+import { DETAIL_LAYER, World3D, type ViewInfo } from "./World3D";
 
 interface Ent {
   fig: Figure;
@@ -23,6 +28,41 @@ interface Ent {
 }
 
 const FOG = "#c9e8f7";
+
+interface Atmosphere {
+  fog: THREE.Color;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  sun: THREE.Color;
+}
+
+const atmos = (fog: string, hemiSky: string, hemiGround: string, sun: string): Atmosphere => ({
+  fog: new THREE.Color(fog),
+  hemiSky: new THREE.Color(hemiSky),
+  hemiGround: new THREE.Color(hemiGround),
+  sun: new THREE.Color(sun),
+});
+
+/** Haze, sky bounce and sunlight per biome; blended over a couple of seconds as the player crosses borders. */
+const ATMOSPHERE: Record<BiomeId, Atmosphere> = {
+  vila: atmos("#d2ebf4", "#e8f4ff", "#9ccb6c", "#fff0d0"),
+  planicies: atmos(FOG, "#e4f2ff", "#92c466", "#fff1d2"),
+  floresta: atmos("#bcdcc6", "#dcefe6", "#5f9e4a", "#fbeec8"),
+  ruinas: atmos("#e8dcc2", "#f3ead8", "#b3a173", "#ffe6c0"),
+  montanhas: atmos("#dde8f3", "#eef6ff", "#a9b6c6", "#fff6e8"),
+};
+
+/** Ambient GPU particles per biome: snow, falling leaves, floating pollen/dust motes (0..1 each). */
+const AMBIENT: Record<BiomeId, [number, number, number]> = {
+  vila: [0, 0.1, 0.6],
+  planicies: [0, 0.15, 0.8],
+  floresta: [0, 1, 0.5],
+  ruinas: [0, 0.2, 0.7],
+  montanhas: [1, 0, 0.1],
+};
+
+/** Sun shadow map per heavy tier: texture size and half extent (metres) of the area around the player it covers. */
+const SHADOW: Record<FxTier, { size: number; extent: number }> = { 0: { size: 1024, extent: 30 }, 1: { size: 1024, extent: 30 }, 2: { size: 2048, extent: 44 } };
 
 export interface SceneStats {
   fps: number;
@@ -96,6 +136,24 @@ export class Scene3D {
   private fpsFrames = 0;
   private fps = 60;
   private lastPlayerPos = new THREE.Vector3(1e9, 0, 0);
+  private fx: FxTier = 0;
+  private fxKey = "";
+  private beamAlpha = makeAlphaTexture("beam");
+  private particles: GpuParticles | null = null;
+  private seenParticles = new WeakSet<object>();
+  private dustT = 0;
+  private ambientTarget = new THREE.Vector3();
+  private pmrem: THREE.PMREMGenerator | null = null;
+  private envScene: THREE.Scene | null = null;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private envColor = new THREE.Color();
+  private envAt = 0;
+  private post: PostFX | null = null;
+  private postLoading = false;
+  private disposed = false;
+  private atmosInit = false;
+  private sunQ = new THREE.Quaternion();
+  private sunQInv = new THREE.Quaternion();
 
   private player: Ent | null = null;
   private npcs = new Map<string, Ent>();
@@ -124,11 +182,17 @@ export class Scene3D {
     this.pref = game.settings.quality;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !this.mobile && !this.software && (this.pref === "auto" || this.pref === "alto"),
+      // Médio/Alto anti-alias in post (FXAA/SMAA), so canvas MSAA is only worth it for the forward-rendered Auto.
+      antialias: !this.mobile && !this.software && this.pref === "auto",
       powerPreference: "high-performance",
       alpha: false,
     });
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.enabled = false;
+    // Post renders several passes per frame; stats should count the whole frame, not only the last pass.
+    this.renderer.info.autoReset = false;
+    this.renderer.transmissionResolutionScale = 0.5;
     const forced = parseFloat(q.get("res") ?? "");
     this.forcedRes = Number.isFinite(forced) ? forced : null;
     this.forcedView = parseInt(q.get("view") ?? "", 10) || null;
@@ -149,13 +213,26 @@ export class Scene3D {
     this.scene.add(this.world.group);
     this.scene.background = new THREE.Color(FOG);
     const far = this.radius * 32 - 10;
-    this.scene.fog = new THREE.Fog(FOG, far * 0.38, far);
+    const fog = new THREE.Fog(FOG, far * 0.38, far);
+    this.scene.fog = fog;
+    this.sky.horizon.value = fog.color;
     this.camera.far = 1800;
+    this.camera.layers.enable(DETAIL_LAYER);
+    this.sky.ground.value = this.hemi.groundColor;
     this.scene.add(this.sky.group, this.hemi, this.sun, this.sun.target);
+    const sunCam = this.sun.shadow.camera;
+    sunCam.near = 1;
+    sunCam.far = 340;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.045;
+    this.sun.shadow.radius = 1;
+    this.sun.shadow.intensity = 0.6;
+    this.sunQ.setFromRotationMatrix(new THREE.Matrix4().lookAt(SUN_DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)));
+    this.sunQInv.copy(this.sunQ).invert();
     this.overlay = new Overlay(overlayEl);
 
     const pGeo = new THREE.IcosahedronGeometry(1, 0);
-    const pMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+    const pMat = registerGlow(new THREE.MeshBasicMaterial({ color: "#ffffff" }), 1.7);
     this.shared.push(pGeo, pMat, this.shadowGeo, this.shadowMat);
     this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, 420);
     this.particleMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(420 * 3), 3);
@@ -189,6 +266,8 @@ export class Scene3D {
     this.width = w;
     this.height = h;
     this.renderer.setSize(w, h, false);
+    this.post?.setSize(w, h, this.pixelRatio);
+    this.updateReflection();
     const canvas = this.renderer.domElement;
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
@@ -238,6 +317,12 @@ export class Scene3D {
     const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
     shadow.scale.setScalar(shadowSize);
     shadow.renderOrder = 1;
+    fig.root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
     this.scene.add(fig.root, shadow);
     return { fig, shadow, phase: Math.random() * 6, key };
   }
@@ -364,12 +449,12 @@ export class Scene3D {
   private makeLoot(l: LootDrop): THREE.Object3D {
     const o = new THREE.Group();
     if (l.kind === "coins") {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 10), new THREE.MeshLambertMaterial({ color: "#ffd23f", emissive: "#6a4a00", flatShading: true }));
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 10), registerGlow(surface(RENDER.level, { color: "#ffd23f", emissive: "#6a4a00" }, METAL), 1.25));
       m.rotation.x = Math.PI / 2;
       o.add(m);
     } else if (l.kind === "potion") {
-      const red = new THREE.MeshLambertMaterial({ color: "#ff4d79", emissive: "#5a0f24", flatShading: true });
-      const glass = new THREE.MeshLambertMaterial({ color: "#f2f6ff", flatShading: true });
+      const red = surface(RENDER.level, { color: "#ff4d79", emissive: "#5a0f24" }, { roughness: 0.2, clearcoat: 1 });
+      const glass = surface(RENDER.level, { color: "#f2f6ff" }, { roughness: 0.1, clearcoat: 1, iridescence: 0.4 });
       const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 1), red);
       b.position.y = -0.05;
       const n = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.18, 6), glass);
@@ -378,8 +463,8 @@ export class Scene3D {
     } else if (l.item) {
       const color = RARITY_INFO[l.item.rarity].color;
       if (l.chest) {
-        const wood = new THREE.MeshLambertMaterial({ color: "#8a5a34", flatShading: true });
-        const gold = new THREE.MeshLambertMaterial({ color: "#ffd23f", emissive: color, flatShading: true });
+        const wood = surface(RENDER.level, { color: "#8a5a34" }, { roughness: 0.85, sheen: 0.3 });
+        const gold = surface(RENDER.level, { color: "#ffd23f", emissive: color }, METAL);
         const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.6), wood);
         const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 8, 1, false, 0, Math.PI), wood);
         lid.rotation.z = Math.PI / 2;
@@ -390,18 +475,24 @@ export class Scene3D {
         o.add(body, lid, clasp);
         o.scale.setScalar(1.3);
       } else {
-        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.55, flatShading: true }));
+        const gem = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.28, 0),
+          registerGlow(surface(RENDER.level, { color, emissive: color, emissiveIntensity: 0.55 }, { roughness: 0.15, metalness: 0.1, clearcoat: 1, iridescence: 0.8 }), 1.6),
+        );
         gem.scale.set(1, 1.35, 1);
         o.add(gem);
       }
       const beam = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.3, 4, 8, 1, true),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending }),
+        registerGlow(new THREE.MeshBasicMaterial({ color, alphaMap: this.beamAlpha, transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending }), 2),
       );
       beam.position.y = 2;
       beam.name = "beam";
       o.add(beam);
     }
+    o.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh && c.name !== "beam") c.castShadow = true;
+    });
     this.scene.add(o);
     return o;
   }
@@ -470,7 +561,7 @@ export class Scene3D {
   private makeProjectile(pr: Projectile): THREE.Mesh {
     let mat = this.projMats.get(pr.color);
     if (!mat) {
-      mat = new THREE.MeshBasicMaterial({ color: pr.color });
+      mat = registerGlow(new THREE.MeshBasicMaterial({ color: pr.color }), pr.kind === "arrow" ? 1 : 2.4);
       this.projMats.set(pr.color, mat);
     }
     const m = new THREE.Mesh(pr.kind === "arrow" ? this.projGeos.arrow : this.projGeos.orb, mat);
@@ -583,6 +674,7 @@ export class Scene3D {
 
   frame(dt: number) {
     this.t += dt;
+    this.renderer.info.reset();
     const g = this.game;
     const p = g.player;
 
@@ -599,18 +691,188 @@ export class Scene3D {
     this.syncParticles();
     this.syncInteractRing();
     this.updateCamera(dt);
+    this.emitGpuParticles(dt);
 
+    FX.time.value = this.t;
+    this.updateAtmosphere(dt);
     this.sky.update(this.camera.position, this.t);
-    this.sun.position.set(p.x + 60, 95, p.z + 38);
-    this.sun.target.position.set(p.x, p.y, p.z);
+    this.placeSun(p.x, p.y, p.z);
+    if (this.fx > 0) this.refreshEnvironment();
 
     this.overlay.update(g, this.camera, this.width, this.height, this.t);
-    this.renderer.render(this.scene, this.camera);
+    if (this.post && this.fx > 0) this.post.render(dt, g.camDist + 1.5);
+    else this.renderer.render(this.scene, this.camera);
     const now = performance.now();
     this.frameMs = Math.min(1000, now - this.lastReal);
     this.trackPerformance(this.frameMs / 1000);
     this.lastReal = now;
     this.syncPreference();
+  }
+
+  private updateAtmosphere(dt: number) {
+    const p = this.game.player;
+    const a = ATMOSPHERE[biomeAt(p.x, p.z)];
+    const k = this.atmosInit ? damp(0.8, dt) : 1;
+    this.atmosInit = true;
+    const fog = (this.scene.fog as THREE.Fog).color;
+    fog.lerp(a.fog, k);
+    (this.scene.background as THREE.Color).copy(fog);
+    this.hemi.color.lerp(a.hemiSky, k);
+    this.hemi.groundColor.lerp(a.hemiGround, k);
+    this.sun.color.lerp(a.sun, k);
+    FX.sky.value.copy(fog).lerp(this.hemi.color, 0.35);
+    FX.rim.value.copy(this.hemi.color).lerp(this.sun.color, 0.5);
+    if (this.particles) {
+      const am = AMBIENT[biomeAt(p.x, p.z)];
+      this.particles.amount.lerp(this.ambientTarget.set(am[0], am[1], am[2]), k);
+    }
+  }
+
+  /** Image-based lighting baked from the procedural sky (with a ground-coloured lower hemisphere) into a PMREM. */
+  private refreshEnvironment(force = false) {
+    const fog = (this.scene.fog as THREE.Fog).color;
+    const drift = Math.abs(fog.r - this.envColor.r) + Math.abs(fog.g - this.envColor.g) + Math.abs(fog.b - this.envColor.b);
+    if (!force && (drift < 0.03 || this.t - this.envAt < 1.5)) return;
+    if (!this.pmrem) {
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envScene = new THREE.Scene();
+      this.envScene.add(this.sky.envDome());
+    }
+    const old = this.envRT;
+    this.envRT = this.pmrem.fromScene(this.envScene!, 0.04, 1, 2000);
+    old?.dispose();
+    this.envColor.copy(fog);
+    this.envAt = this.t;
+    this.scene.environment = this.envRT.texture;
+  }
+
+  /** GPU particles: sparks for every game burst, glowing trails behind magic, dust under running feet. */
+  private emitGpuParticles(dt: number) {
+    const ps = this.particles;
+    if (!ps || this.fx === 0) return;
+    for (const pt of this.game.particles) {
+      if (this.seenParticles.has(pt)) continue;
+      this.seenParticles.add(pt);
+      if (pt.shape === "ring") continue;
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2 + Math.random() * 4;
+      ps.emit(true, CELL.spark, pt.x, pt.y, pt.z, Math.cos(a) * sp, 2 + Math.random() * 4, Math.sin(a) * sp, 0.45 + Math.random() * 0.35, 0.3, pt.color, 9, (Math.random() - 0.5) * 10);
+    }
+    for (const pr of this.game.projectiles) {
+      if (pr.kind === "arrow") continue;
+      const j = () => (Math.random() - 0.5) * 0.6;
+      ps.emit(true, CELL.dot, pr.x + j() * 0.4, pr.y + j() * 0.4, pr.z + j() * 0.4, j(), j() + 0.3, j(), 0.4, pr.radius * 2.4, pr.color, -0.4);
+    }
+    const p = this.game.player;
+    if (p.onGround && Math.hypot(p.vx, p.vz) > 4) {
+      this.dustT += dt;
+      while (this.dustT > 0.07) {
+        this.dustT -= 0.07;
+        const j = () => (Math.random() - 0.5) * 0.5;
+        ps.emit(false, CELL.dot, p.x + j(), heightAt(p.x, p.z) + 0.15, p.z + j(), j() - p.vx * 0.05, 0.5 + Math.random() * 0.4, j() - p.vz * 0.05, 0.7, 0.55, "#e6dcc0", -0.25);
+      }
+    }
+    ps.update(this.camera.position);
+  }
+
+  /** Characters and loot pick their material model when built, so a material-level change rebuilds them. */
+  private rebuildFigures() {
+    if (this.player) this.removeEnt(this.player);
+    this.player = null;
+    this.npcs.forEach((e) => this.removeEnt(e));
+    this.npcs.clear();
+    this.monsters.forEach((e) => this.removeEnt(e));
+    this.monsters.clear();
+    this.lootMeshes.forEach((o) => this.disposeObject(o));
+    this.lootMeshes.clear();
+  }
+
+  private updateReflection() {
+    const s = this.game.settings;
+    const scale = this.fx > 0 && s.reflections ? (this.fx === 2 ? 0.5 : 0.3) : 0;
+    this.world.setReflection(scale, this.width * this.pixelRatio, this.height * this.pixelRatio, this.scene.fog as THREE.Fog, SUN_DIR);
+  }
+
+  /** Keeps the sun's shadow box centred on the player, snapped to whole shadow texels so edges do not shimmer. */
+  private placeSun(x: number, y: number, z: number) {
+    const c = this.v.set(x, y, z);
+    if (this.fx > 0) {
+      const texel = (SHADOW[this.fx].extent * 2) / SHADOW[this.fx].size;
+      c.applyQuaternion(this.sunQInv);
+      c.x = Math.round(c.x / texel) * texel;
+      c.y = Math.round(c.y / texel) * texel;
+      c.applyQuaternion(this.sunQ);
+    }
+    this.sun.target.position.copy(c);
+    this.sun.position.copy(SUN_DIR).multiplyScalar(160).add(c);
+    this.sun.target.updateMatrixWorld();
+  }
+
+  /**
+   * Heavy effects, all keyed to the quality tier (Auto always stays on tier 0): PBR/Physical materials with sky IBL,
+   * real-time sun shadows, HDR bloom + ACES, AA, SSAO (Alto), GPU particles, alpha-tested grass, planar reflections,
+   * god rays, motion blur and outlines (the last four also follow the options toggles).
+   */
+  private applyFx(tier: FxTier) {
+    const s = this.game.settings;
+    const key = `${tier}|${s.outlines}|${s.motionBlur}|${s.volumetric}|${s.reflections}`;
+    if (key === this.fxKey) return;
+    this.fxKey = key;
+    this.fx = tier;
+    const heavy = tier > 0;
+    this.renderer.shadowMap.enabled = heavy;
+    this.sun.castShadow = heavy;
+    if (heavy) {
+      const cfg = SHADOW[tier];
+      const cam = this.sun.shadow.camera;
+      cam.left = cam.bottom = -cfg.extent;
+      cam.right = cam.top = cfg.extent;
+      cam.updateProjectionMatrix();
+      if (this.sun.shadow.mapSize.x !== cfg.size) {
+        this.sun.shadow.mapSize.set(cfg.size, cfg.size);
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
+      }
+    }
+    this.world.setShadowTier(tier);
+    this.world.setLevel(tier);
+    if (RENDER.level !== tier) {
+      RENDER.level = tier;
+      this.rebuildFigures();
+    }
+    this.shadowMat.opacity = heavy ? 0.18 : 0.32;
+    FX.sparkle.value = heavy ? 1 : 0;
+    setGlow(heavy);
+    // With IBL the sky dome provides the ambient term; the hemisphere light only keeps a little directional bounce.
+    this.hemi.intensity = heavy ? 0.45 : 1.2;
+    this.scene.environmentIntensity = 0.5;
+    if (heavy) this.refreshEnvironment(true);
+    else this.scene.environment = null;
+    if (heavy && !this.particles) {
+      this.particles = new GpuParticles(DETAIL_LAYER);
+      this.scene.add(this.particles.group);
+    }
+    this.particles?.setDensity(tier === 2 ? 1600 : tier === 1 ? 800 : 0);
+    this.updateReflection();
+    if (heavy) this.post ? this.post.setTier(tier, s) : this.loadPost();
+  }
+
+  /** The post stack is its own chunk: Auto/Baixo never download it; until it arrives the frame renders forward. */
+  private loadPost() {
+    if (this.postLoading) return;
+    this.postLoading = true;
+    import("./post").then(({ PostFX }) => {
+      if (this.disposed) return;
+      this.post = new PostFX(this.renderer, this.scene, this.camera, SUN_DIR);
+      this.post.setSize(this.width, this.height, this.pixelRatio);
+      this.post.setTier(this.fx, this.game.settings);
+    });
+  }
+
+  private fxFor(step: number): FxTier {
+    if (this.pref === "auto") return 0;
+    const fx = QUALITY_STEPS[step].fx;
+    return this.mobile ? (Math.min(fx, 1) as FxTier) : fx;
   }
 
   private viewInfo(): ViewInfo {
@@ -656,11 +918,13 @@ export class Scene3D {
     fog.far = far;
     this.shadowsOn = st.shadows;
     document.documentElement.dataset.lite = st.lite ? "1" : "0";
+    this.applyFx(this.fxFor(i));
   }
 
   /** Applies a preference change coming from the options menu. */
   private syncPreference() {
     const pref = this.game.settings.quality;
+    this.applyFx(this.fx);
     if (pref === this.pref) return;
     this.pref = pref;
     this.settle = 2;
@@ -709,6 +973,8 @@ export class Scene3D {
     this.pixelRatio = r;
     this.renderer.setPixelRatio(r);
     this.renderer.setSize(this.width, this.height, false);
+    this.post?.setSize(this.width, this.height, r);
+    this.updateReflection();
   }
 
   dispose() {
@@ -722,6 +988,13 @@ export class Scene3D {
     this.shared.forEach((s) => s.dispose());
     Object.values(this.projGeos).forEach((g) => g.dispose());
     this.projMats.forEach((m) => m.dispose());
+    this.disposed = true;
+    this.post?.dispose();
+    this.particles?.dispose();
+    this.beamAlpha.dispose();
+    this.envRT?.dispose();
+    this.pmrem?.dispose();
+    RENDER.level = 0;
     this.renderer.dispose();
   }
 }

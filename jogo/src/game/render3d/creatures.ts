@@ -1,10 +1,37 @@
 import * as THREE from "three";
-import { G, group, MaterialBag, mesh, type Figure, type FigurePose } from "./figure";
+import { G, group, MaterialBag, METAL, mesh, type Figure, type FigurePose } from "./figure";
+import { addJellyFresnel, RENDER } from "./shaders";
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 // ------------------------------------------------------------------ slime
+
+/**
+ * Lambert-tier slimes stay a glossy transparent Phong. With PBR they become MeshPhysical jelly: real transmission
+ * (refracting the grass behind) plus iridescent clearcoat on Alto, plain transparent gloss on Médio.
+ */
+function jellyMaterial(color: string, glow: string) {
+  if (RENDER.level === 0) {
+    return new THREE.MeshPhongMaterial({ color, transparent: true, opacity: 0.8, shininess: 70, specular: new THREE.Color("#ffffff"), emissive: new THREE.Color(glow), depthWrite: false });
+  }
+  const m = new THREE.MeshPhysicalMaterial({ color, emissive: new THREE.Color(glow), roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.08 });
+  if (RENDER.level === 2) {
+    m.transmission = 0.85;
+    m.thickness = 0.9;
+    m.ior = 1.3;
+    m.attenuationColor.set(color);
+    m.attenuationDistance = 1.2;
+    m.iridescence = 0.35;
+    m.iridescenceThicknessMinimum = 200;
+    m.iridescenceThicknessMaximum = 450;
+  } else {
+    m.transparent = true;
+    m.opacity = 0.8;
+    m.depthWrite = false;
+  }
+  return m;
+}
 
 export function buildSlime(king: boolean): Figure {
   const bag = new MaterialBag();
@@ -12,19 +39,12 @@ export function buildSlime(king: boolean): Figure {
   const pivot = group();
   root.add(pivot);
   const base = king ? "#56d9c0" : "#6fd0ff";
-  const jelly = bag.track(
-    new THREE.MeshPhongMaterial({
-      color: base,
-      transparent: true,
-      opacity: 0.8,
-      shininess: 70,
-      specular: new THREE.Color("#ffffff"),
-      emissive: new THREE.Color(king ? "#0d3a33" : "#16405c"),
-      depthWrite: false,
-    }),
-  ) as THREE.MeshPhongMaterial;
+  const jelly = bag.track(jellyMaterial(base, king ? "#0d3a33" : "#16405c")) as THREE.MeshPhongMaterial | THREE.MeshPhysicalMaterial;
+  addJellyFresnel(jelly, king ? "#c8fff2" : "#d8f6ff");
   const jellyGlow = new THREE.Color(king ? "#0d3a33" : "#16405c");
   const core = bag.track(new THREE.MeshPhongMaterial({ color: king ? "#1f9f8a" : "#3a9bd8", transparent: true, opacity: 0.7, depthWrite: false })) as THREE.MeshPhongMaterial;
+  // Transmission only refracts opaque geometry, so on Alto the nucleus must be opaque to show through the jelly.
+  if (RENDER.level === 2) Object.assign(core, { transparent: false, opacity: 1, depthWrite: true });
 
   const bodyGeo = G.ico(0.56, 2);
   const body = mesh(bodyGeo, jelly, 0, 0.47, 0);
@@ -54,7 +74,7 @@ export function buildSlime(king: boolean): Figure {
     bubbles.push(b);
   }
   if (king) {
-    const gold = bag.mat("#ffd23f");
+    const gold = bag.mat("#ffd23f", {}, METAL);
     const crown = group(0, 0.88, 0);
     crown.add(mesh(G.cyl(0.3, 0.32, 0.12, 8), gold, 0, 0, 0));
     for (let i = 0; i < 6; i++) {
