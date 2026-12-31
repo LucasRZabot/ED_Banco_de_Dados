@@ -112,7 +112,7 @@ export function InventoryPanel({ onClose }: { onClose: () => void }) {
             <div className="flex h-full items-center justify-center text-center text-sm font-bold text-white/85 text-outline">
               Toque em um item para ver detalhes.
               <br />
-              Itens raros+ brilham no chão e precisam ser coletados com Interagir.
+              O loot é coletado automaticamente ao chegar perto.
             </div>
           )}
         </div>

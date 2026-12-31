@@ -35,7 +35,7 @@ import type { FloatText, LootDrop, Monster, Npc, Particle, Projectile } from "./
 import { Inventory, POTION_PRICE, sellPrice, type InventoryData } from "./inventory/inventory";
 import { abilityFor, type ItemAbility, type ItemSkillSlot } from "./loot/abilities";
 import { makeRandomEquipment, makeWeapon, rollDrops, rollRarity } from "./loot/generate";
-import { formatMoney, RARITY_INFO, rarityAtLeast, type Item } from "./loot/items";
+import { formatMoney, RARITY_INFO, type Item } from "./loot/items";
 import { questDef, type QuestDef } from "./quests/defs";
 import { QuestManager, type QuestSave, type QuestState } from "./quests/manager";
 import { addAttributes, emptyAttributes, POINTS_PER_LEVEL, pointsLabel, type AttrKey, type Attributes } from "./stats/attributes";
@@ -1459,7 +1459,7 @@ export class Game {
       item,
       t: 0,
       chest,
-      needsInteract: chest || rarityAtLeast(item.rarity, "raro"),
+      needsInteract: false,
     });
   }
 
@@ -1478,7 +1478,7 @@ export class Game {
         l.vx *= 0.6;
         l.vz *= 0.6;
       }
-      if (p.dead || l.needsInteract || l.t < 0.45) continue;
+      if (p.dead || l.t < 0.45) continue;
       const d = Math.hypot(l.x - p.x, l.z - p.z);
       const radius = p.stats.pickupRadius / 22;
       if (d < radius && Math.abs(l.y - p.y) < 3) {
@@ -1505,14 +1505,13 @@ export class Game {
       this.toast("+1 Poção de Vida", "#ff7a9a");
     } else if (l.item) {
       if (!this.inventory.add(l.item)) {
-        this.toast("Inventário cheio!", "#ff8a8a");
-        l.t = 0;
+        if (!l.needsInteract) this.toast("Inventário cheio!", "#ff8a8a");
         l.needsInteract = true;
         return;
       }
       const info = RARITY_INFO[l.item.rarity];
       this.toast(`+ ${l.item.name} (${info.label})`, info.color);
-      this.burst(l.x, l.y, l.z, info.color, 16, 5, "spark");
+      this.burst(l.x, l.y, l.z, info.color, l.chest ? 30 : 16, l.chest ? 7 : 5, "spark");
       if (l.item.questTag) this.quests.onCollect(l.item.questTag);
       if (l.chest) p.happyT = 1.2;
     }
@@ -1526,15 +1525,6 @@ export class Game {
     if (p.dead || this.mode !== "playing") return null;
     let best: Interaction | null = null;
     let bestD = Infinity;
-    for (const l of this.loot) {
-      if (!l.needsInteract || l.amount <= 0 || !l.item) continue;
-      const d = Math.hypot(l.x - p.x, l.z - p.z);
-      if (d < 3.4 && d < bestD) {
-        bestD = d;
-        best = { kind: "loot", label: l.chest ? "Abrir baú" : "Pegar", targetId: l.id };
-      }
-    }
-    if (best) return best;
     for (const n of this.npcs) {
       const d = Math.hypot(n.x - p.x, n.z - p.z);
       if (d < 4.2 && d < bestD) {
