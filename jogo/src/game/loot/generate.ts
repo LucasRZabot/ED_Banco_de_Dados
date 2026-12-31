@@ -1,3 +1,4 @@
+import { ELITE_LEVEL_BONUS, ELITE_POTION_CHANCE, POTION_DROP_BASE } from "../balance";
 import type { WeaponType } from "../classes/types";
 import { chance, clamp, pickWeighted, rand, randInt, uid } from "../core/math";
 import { ATTRIBUTES, type AttrKey } from "../stats/attributes";
@@ -99,14 +100,16 @@ export interface DropRoll {
 export function rollDrops(
   level: number,
   luck: number,
-  opts: { boss?: boolean; coinMult?: number; preferred?: WeaponType },
+  opts: { boss?: boolean; elite?: boolean; coinMult?: number; preferred?: WeaponType },
 ): DropRoll {
   const coins = Math.round((3 + level * 2.2) * (opts.coinMult ?? 1) * rand(0.7, 1.3) * (1 + luck * 0.02));
-  const potion = chance(opts.boss ? 1 : 0.07 + luck * 0.002);
+  const potion = chance(opts.boss ? 1 : opts.elite ? ELITE_POTION_CHANCE : POTION_DROP_BASE + luck * 0.002);
   let item: Item | undefined;
   if (opts.boss) {
     const min: Rarity = level >= 15 ? "epico" : "raro";
     item = makeRandomEquipment(rollRarity(level + 10, luck, min), level, opts.preferred);
+  } else if (opts.elite) {
+    item = makeRandomEquipment(rollRarity(level + ELITE_LEVEL_BONUS, luck, "raro"), level, opts.preferred);
   } else if (chance(clamp(0.1 + level * 0.006 + luck * 0.004, 0, 0.45))) {
     item = makeRandomEquipment(rollRarity(level, luck), level, opts.preferred);
   }

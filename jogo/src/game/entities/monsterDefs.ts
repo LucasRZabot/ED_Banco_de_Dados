@@ -19,6 +19,8 @@ export interface MonsterDef {
   knockbackResist: number;
   aggroRange: number;
   boss?: boolean;
+  /** Roaming mini-boss: shown on the top HP bar while fighting, rich drops. */
+  elite?: boolean;
   slows?: boolean;
   flying?: boolean;
   coinMult?: number;
@@ -206,7 +208,53 @@ export const MONSTERS: Record<string, MonsterDef> = {
     flying: true,
     coinMult: 12,
   },
+  dragaoNevado: {
+    kind: "dragaoNevado",
+    name: "Dragão Nevado",
+    plural: "Dragões Nevados",
+    levels: [15, 40],
+    baseHp: 650,
+    hpPerLevel: 40,
+    baseDamage: 26,
+    damagePerLevel: 1.6,
+    speed: 200,
+    w: 180,
+    h: 120,
+    xp: 520,
+    ai: "dragon",
+    attackRange: 600,
+    attackCooldown: 2.6,
+    knockbackResist: 1,
+    aggroRange: 900,
+    elite: true,
+    flying: true,
+    coinMult: 6,
+  },
+  dragaoRubro: {
+    kind: "dragaoRubro",
+    name: "Dragão Rubro",
+    plural: "Dragões Rubros",
+    levels: [15, 40],
+    baseHp: 600,
+    hpPerLevel: 36,
+    baseDamage: 28,
+    damagePerLevel: 1.7,
+    speed: 215,
+    w: 170,
+    h: 115,
+    xp: 500,
+    ai: "dragon",
+    attackRange: 600,
+    attackCooldown: 2.5,
+    knockbackResist: 1,
+    aggroRange: 900,
+    elite: true,
+    flying: true,
+    coinMult: 6,
+  },
 };
+
+export const WILD_DRAGONS = ["dragaoNevado", "dragaoRubro"] as const;
 
 export const monsterHp = (d: MonsterDef, level: number) => Math.round(d.baseHp + d.hpPerLevel * (level - d.levels[0]));
 export const monsterDamage = (d: MonsterDef, level: number) =>

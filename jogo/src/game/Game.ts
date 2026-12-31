@@ -1,10 +1,25 @@
 import "./classes/builtin";
+import {
+  DRAGON_CHANCE_ELSEWHERE,
+  DRAGON_CHANCE_MOUNTAINS,
+  DRAGON_CHECK_EVERY,
+  DRAGON_COOLDOWN,
+  DRAGON_MAX,
+  DRAGON_MIN_DIST,
+  DRAGON_MIN_PLAYER_LEVEL,
+  DRAGON_SECOND_DIST,
+  densityAt,
+  OVERLEVEL_MAX,
+  packSize,
+  SPAWN_INTERVAL,
+  XP_GAIN_MULT,
+} from "./balance";
 import { getClass, hasClass } from "./classes/registry";
 import { Emitter } from "./core/events";
 import { Input } from "./core/input";
 import { approach, chance, clamp, damp, pickWeighted, rand, randInt, uid } from "./core/math";
 import { createMonster, GRAVITY, RNG, updateMonster } from "./entities/monsterAI";
-import { MONSTERS } from "./entities/monsterDefs";
+import { MONSTERS, WILD_DRAGONS } from "./entities/monsterDefs";
 import { Player } from "./entities/player";
 import type { FloatText, LootDrop, Monster, Npc, Particle, Projectile } from "./entities/types";
 import { Inventory, POTION_PRICE, sellPrice, type InventoryData } from "./inventory/inventory";
@@ -125,6 +140,8 @@ export class Game {
   perf = { fps: 0, step: 0, label: "" };
 
   private spawnT = 0;
+  private dragonT = 0;
+  private dragonCooldownUntil = 0;
   private saveT = 0;
   private version = 0;
   private notifyT = 0;
@@ -314,6 +331,7 @@ export class Game {
         this.updatePlayer(dt);
         this.followPlayer(dt);
         this.updateSpawns(dt);
+        this.updateDragons(dt);
         this.updateBosses();
         for (const m of this.monsters) updateMonster(m, this, dt);
         this.monsters = this.monsters.filter((m) => !(m.dead && m.deathT <= 0));
@@ -645,7 +663,7 @@ export class Game {
     const p = this.player;
     const def = m.def;
     const levelDiff = clamp(1 + (m.level - p.level) * 0.08, 0.3, 1.6);
-    const xp = Math.round(def.xp * (1 + (m.level - def.levels[0]) * 0.25) * levelDiff * (m.minion ? 0.3 : 1));
+    const xp = Math.round(def.xp * (1 + (m.level - def.levels[0]) * 0.25) * levelDiff * (m.minion ? 0.3 : 1) * XP_GAIN_MULT);
     this.floatText(m.x, m.y + m.height + 1.1, m.z, `+${xp} XP`, "#c9a6ff", 17);
     this.burst(m.x, m.y + m.height * 0.4, m.z, def.kind === "slime" || def.kind === "reiSlime" ? "#8fdcff" : "#f2f2f2", 18, 7, "circle");
     this.grantXp(xp);
@@ -653,6 +671,7 @@ export class Game {
 
     const drops = rollDrops(m.level, p.stats.luck, {
       boss: def.boss,
+      elite: def.elite,
       coinMult: (def.coinMult ?? 1) * (m.minion ? 0.3 : 1),
       preferred: p.cls.appearance.weapon,
     });
@@ -669,6 +688,10 @@ export class Game {
         this.dropItem(m.x, m.y + 0.8, m.z, dagger);
         this.toast("Um goblin deixou cair uma Adaga Incomum!", RARITY_INFO.incomum.color);
       }
+    }
+    if (def.elite) {
+      this.shake(12);
+      this.toast(`${def.name} abatido!`, "#ffd76a");
     }
     if (def.boss) {
       this.bossesDefeated.add(def.kind);
@@ -775,12 +798,13 @@ export class Game {
     this.spawnT -= dt;
     this.monsters = this.monsters.filter((m) => m.def.boss || Math.hypot(m.x - p.x, m.z - p.z) < 130);
     if (this.spawnT > 0) return;
-    this.spawnT = rand(0.5, 1.1);
+    const density = densityAt(Math.hypot(p.x, p.z));
+    this.spawnT = rand(SPAWN_INTERVAL[0], SPAWN_INTERVAL[1]) / density;
     if (p.dead) return;
 
     const here = biomeAt(p.x, p.z);
-    const maxNear = BIOMES[here === "vila" ? "planicies" : here].maxNear;
-    const near = this.monsters.filter((m) => !m.def.boss && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 90).length;
+    const maxNear = Math.round(BIOMES[here === "vila" ? "planicies" : here].maxNear * density);
+    const near = this.monsters.filter((m) => !m.def.boss && !m.def.elite && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 90).length;
     if (near >= maxNear) return;
 
     const ang = Math.random() < 0.65 ? this.camYaw + rand(-1.3, 1.3) : rand(0, Math.PI * 2);
@@ -795,13 +819,50 @@ export class Game {
     const table = biome.spawns.map((s) => ({ value: s.kind, weight: s.weight * (this.quests.wantsTarget(s.kind) ? 3 : 1) }));
     const kind = pickWeighted(table);
     const def = MONSTERS[kind];
-    const level = clamp(levelAtDistance(Math.hypot(x, z)) + randInt(-1, 1), def.levels[0], def.levels[1]);
-    const count = kind === "slime" && chance(0.35) ? 2 : 1;
+    const d = Math.hypot(x, z);
+    const level = clamp(levelAtDistance(d) + randInt(-1, 1), def.levels[0], def.levels[1] + OVERLEVEL_MAX);
+    const pack = packSize(d, def.ai === "heavy", Math.random);
+    const count = Math.min(maxNear - near, kind === "slime" && pack === 1 && chance(0.35) ? 2 : pack);
     for (let i = 0; i < count; i++) {
-      const m = createMonster(kind, x + i * 2.2, z + i * 0.8, level);
+      const a = (i / count) * Math.PI * 2;
+      const r = i === 0 ? 0 : rand(2, 3.5);
+      const m = createMonster(kind, x + Math.sin(a) * r, z + Math.cos(a) * r, clamp(level + randInt(-1, 0), def.levels[0], level));
       m.yaw = Math.atan2(p.x - m.x, p.z - m.z) + rand(-0.8, 0.8);
       this.monsters.push(m);
     }
+  }
+
+  /** Wild dragons: only for high-level players far from the village, mostly in the snowy mountains. */
+  private updateDragons(dt: number) {
+    const p = this.player;
+    this.dragonT -= dt;
+    if (this.dragonT > 0) return;
+    this.dragonT = DRAGON_CHECK_EVERY;
+    if (p.dead || p.level < DRAGON_MIN_PLAYER_LEVEL || this.time < this.dragonCooldownUntil) return;
+    const d = Math.hypot(p.x, p.z);
+    if (d < DRAGON_MIN_DIST) return;
+    const alive = this.monsters.filter((m) => m.def.elite && !m.dead).length;
+    if (alive >= DRAGON_MAX + (d > DRAGON_SECOND_DIST ? 1 : 0)) return;
+    const mountains = biomeAt(p.x, p.z) === "montanhas";
+    if (!chance(mountains ? DRAGON_CHANCE_MOUNTAINS : DRAGON_CHANCE_ELSEWHERE)) return;
+    this.spawnDragon(mountains ? "dragaoNevado" : "dragaoRubro");
+  }
+
+  /** Spawns a wild dragon circling ahead of the player. Public so tests and the console can force one. */
+  spawnDragon(kind: (typeof WILD_DRAGONS)[number] = "dragaoNevado") {
+    const p = this.player;
+    const ang = this.camYaw + rand(-0.8, 0.8);
+    const dist = rand(38, 50);
+    const x = p.x + Math.sin(ang) * dist;
+    const z = p.z + Math.cos(ang) * dist;
+    const def = MONSTERS[kind];
+    const level = clamp(Math.max(levelAtDistance(Math.hypot(x, z)), p.level) + randInt(0, 2), def.levels[0], def.levels[1]);
+    const m = createMonster(kind, x, z, level, 13);
+    m.yaw = Math.atan2(p.x - x, p.z - z);
+    this.monsters.push(m);
+    this.dragonCooldownUntil = this.time + DRAGON_COOLDOWN;
+    this.toast(`Um ${def.name} sobrevoa a região!`, "#ff9a5a");
+    return m;
   }
 
   private updateBosses() {
@@ -1221,6 +1282,7 @@ export class Game {
       }
     }
     this.particles = this.particles.filter((pt) => pt.life > 0);
+    if (this.particles.length > 400) this.particles.splice(0, this.particles.length - 400);
     for (const f of this.floats) {
       f.life -= dt;
       f.y += f.vy * dt;
@@ -1231,7 +1293,10 @@ export class Game {
 
   get boss(): Monster | undefined {
     const p = this.player;
-    return this.monsters.find((m) => m.def.boss && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 160);
+    return (
+      this.monsters.find((m) => m.def.boss && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 160) ??
+      this.monsters.find((m) => m.def.elite && !m.dead && m.aggro && Math.hypot(m.x - p.x, m.z - p.z) < 70)
+    );
   }
 }
 

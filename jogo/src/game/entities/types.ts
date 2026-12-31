@@ -16,7 +16,7 @@ export interface Body3 {
   onGround: boolean;
 }
 
-export type MonsterState = "idle" | "chase" | "windup" | "strike" | "recover" | "crouch" | "lunge" | "charge" | "dive" | "hurt";
+export type MonsterState = "idle" | "chase" | "windup" | "strike" | "recover" | "crouch" | "lunge" | "charge" | "dive" | "breath" | "land" | "hurt";
 
 export interface Monster extends Body3 {
   id: string;
@@ -25,6 +25,9 @@ export interface Monster extends Body3 {
   hp: number;
   maxHp: number;
   damage: number;
+  /** Distance-based multipliers from balance.difficultyAt, fixed at spawn. */
+  aggroMult: number;
+  cooldownMult: number;
   state: MonsterState;
   stateT: number;
   attackCd: number;

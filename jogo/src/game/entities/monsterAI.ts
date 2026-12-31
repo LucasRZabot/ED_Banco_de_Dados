@@ -1,3 +1,4 @@
+import { BREATH_DAMAGE, BREATH_HALF_ANGLE, BREATH_RANGE, BREATH_TICK, difficultyAt, PACK_ALERT_RADIUS } from "../balance";
 import { approach, clamp, rand, uid } from "../core/math";
 import type { Game } from "../Game";
 import { collide } from "../world/props";
@@ -16,7 +17,8 @@ const tmp = { x: 0, z: 0 };
 
 export function createMonster(kind: string, x: number, z: number, level: number, lift = 0): Monster {
   const def = MONSTERS[kind];
-  const hp = monsterHp(def, level);
+  const diff = difficultyAt(Math.hypot(x, z), def.boss);
+  const hp = Math.round(monsterHp(def, level) * diff.hp);
   const radius = Math.max(0.38, (def.w * SZ) / 2);
   const y = heightAt(x, z) + lift;
   return {
@@ -25,7 +27,9 @@ export function createMonster(kind: string, x: number, z: number, level: number,
     level,
     hp,
     maxHp: hp,
-    damage: monsterDamage(def, level),
+    damage: Math.round(monsterDamage(def, level) * diff.damage),
+    aggroMult: diff.aggro,
+    cooldownMult: diff.cooldown,
     x,
     y,
     z,
@@ -97,9 +101,11 @@ export function updateMonster(m: Monster, g: Game, dt: number) {
   const dist = Math.hypot(dx, dz) || 0.0001;
   const nx = dx / dist;
   const nz = dz / dist;
-  const range = m.def.aggroRange * AGGRO;
+  const range = m.def.aggroRange * AGGRO * m.aggroMult;
   const targetable = !p.dead && !isSafe(p.x, p.z) && p.classId !== "aldeao";
+  const wasAggro = m.aggro;
   m.aggro = targetable && (dist < range || (m.aggro && dist < range * 1.6));
+  if (m.aggro && !wasAggro && !m.def.boss) alertPack(m, g);
 
   if (m.hurtT > 0) {
     m.hurtT -= dt;
@@ -191,6 +197,16 @@ function integrate(m: Monster, dt: number) {
   }
 }
 
+const cd = (m: Monster) => m.def.attackCooldown * m.cooldownMult;
+
+/** Idle neighbours join a fight one of them just noticed, so packs attack together. */
+function alertPack(m: Monster, g: Game) {
+  for (const o of g.monsters) {
+    if (o === m || o.dead || o.aggro || o.def.boss) continue;
+    if (Math.hypot(o.x - m.x, o.z - m.z) < PACK_ALERT_RADIUS) o.aggro = true;
+  }
+}
+
 function touching(m: Monster, g: Game, pad = 0.4) {
   const p = g.player;
   const d = Math.hypot(p.x - m.x, p.z - m.z);
@@ -201,7 +217,7 @@ function touching(m: Monster, g: Game, pad = 0.4) {
 function contactDamage(m: Monster, g: Game, mult = 1) {
   if (m.touchCd > 0) return;
   if (touching(m, g)) {
-    if (g.damagePlayer(m.damage * mult, m.x, m.z, { slow: m.def.slows })) m.touchCd = m.def.attackCooldown;
+    if (g.damagePlayer(m.damage * mult, m.x, m.z, { slow: m.def.slows })) m.touchCd = cd(m);
   }
 }
 
@@ -298,7 +314,7 @@ function melee(m: Monster, g: Game, dt: number, v: Vec) {
     if (m.stateT <= 0) {
       m.state = "recover";
       m.stateT = heavy ? 0.6 : 0.35;
-      m.attackCd = m.def.attackCooldown;
+      m.attackCd = cd(m);
     }
     return;
   }
@@ -373,7 +389,7 @@ function lunger(m: Monster, g: Game, dt: number, v: Vec) {
     contactDamage(m, g);
     if (m.onGround && m.stateT <= 0) {
       m.state = "chase";
-      m.attackCd = m.def.attackCooldown;
+      m.attackCd = cd(m);
     }
     return;
   }
@@ -390,67 +406,170 @@ function lunger(m: Monster, g: Game, dt: number, v: Vec) {
   } else wander(m, dt);
 }
 
+const FIRE = ["#ff4d1a", "#ff7a2f", "#ffb347", "#ffe14d"];
+/** Seconds of the breath state spent rearing up before fire comes out. */
+const BREATH_WINDUP = 0.55;
+const BREATH_TIME = 1.9;
+/** After a dive the dragon lands briefly: the window where melee classes can hit it. */
+const LAND_TIME = 1.8;
+
 function dragon(m: Monster, g: Game, dt: number, v: Vec) {
   const p = g.player;
   const ground = heightAt(m.x, m.z);
+  const sp = m.def.speed * SPD;
   if (m.state === "dive") {
     m.stateT -= dt;
-    const t = m.stateT;
-    const targetY = t > 0.9 ? Math.max(ground, p.y) + 1.2 : ground + 8;
-    m.vy = (targetY - m.y) * 4;
+    m.vy = (Math.max(ground, p.y) + 1.2 - m.y) * 4;
     m.vx = m.dirX * 15;
     m.vz = m.dirZ * 15;
     contactDamage(m, g, 1.2);
-    if (t <= 0) {
-      m.state = "chase";
-      m.attackCd = m.def.attackCooldown;
+    if (m.stateT <= 0) {
+      m.state = "land";
+      m.stateT = LAND_TIME;
+      g.shake(7);
+      g.burst(m.x, ground + 0.1, m.z, "#e8f0f8", 16, 6, "circle");
+      g.burst(m.x, ground + 0.1, m.z, "#ffffff", 1, 0, "ring");
     }
     return;
   }
-  const hoverY = ground + 7 + Math.sin(m.anim * 1.6) * 1;
+  if (m.state === "land") {
+    m.stateT -= dt;
+    brake(m, 22, dt);
+    m.vy = (ground + 1.2 - m.y) * 5;
+    turn(m, Math.atan2(v.nx, v.nz), dt, 3);
+    if (m.stateT <= 0) {
+      m.state = "chase";
+      m.attackCd = cd(m) * 0.6;
+    }
+    return;
+  }
+  if (m.state === "breath") {
+    breath(m, g, dt, v, ground);
+    return;
+  }
+
+  if (!m.aggro) {
+    // Soar in wide circles around the spawn point until the player comes close.
+    const a = m.anim * 0.25 + m.homeX;
+    const tx = m.homeX + Math.sin(a) * 22;
+    const tz = m.homeZ + Math.cos(a) * 22;
+    const dx = tx - m.x;
+    const dz = tz - m.z;
+    m.vx = approach(m.vx, clamp(dx * 0.8, -sp * 0.6, sp * 0.6), 8 * dt);
+    m.vz = approach(m.vz, clamp(dz * 0.8, -sp * 0.6, sp * 0.6), 8 * dt);
+    m.vy = (ground + 13 + Math.sin(m.anim) * 1.5 - m.y) * 1.5;
+    if (Math.hypot(m.vx, m.vz) > 0.5) turn(m, Math.atan2(m.vx, m.vz), dt, 2);
+    return;
+  }
+
+  const hoverY = Math.max(ground, p.y) + 7 + Math.sin(m.anim * 1.6) * 1;
   const side = m.counter % 2 === 0 ? -1 : 1;
   const ang = Math.atan2(m.x - p.x, m.z - p.z) + side * 0.15;
   const tx = p.x + Math.sin(ang) * 10;
   const tz = p.z + Math.cos(ang) * 10;
-  const sp = m.def.speed * SPD;
   m.vx = approach(m.vx, clamp((tx - m.x) * 1.6, -sp, sp), 18 * dt);
   m.vz = approach(m.vz, clamp((tz - m.z) * 1.6, -sp, sp), 18 * dt);
   m.vy = (hoverY - m.y) * 3;
   turn(m, Math.atan2(v.nx, v.nz), dt, 4);
-  if (m.aggro && m.attackCd <= 0) {
-    m.counter++;
-    if (m.counter % 3 === 0) {
-      m.state = "dive";
-      m.stateT = 1.8;
-      m.dirX = v.nx;
-      m.dirZ = v.nz;
-      return;
-    }
-    const fx = Math.sin(m.yaw);
-    const fz = Math.cos(m.yaw);
-    const mx = m.x + fx * 3.6;
-    const mz = m.z + fz * 3.6;
-    const my = m.y + 1.4;
-    for (let i = 0; i < 3; i++) {
-      const tpx = p.x + (i - 1) * 3.2 * fz;
-      const tpz = p.z - (i - 1) * 3.2 * fx;
-      const T = 0.85 + i * 0.1;
-      const gr = 14;
-      g.spawnEnemyProjectile({
+  if (m.attackCd > 0) return;
+  m.counter++;
+  if (m.counter % 3 === 0) {
+    m.state = "dive";
+    m.stateT = 0.95;
+    m.dirX = v.nx;
+    m.dirZ = v.nz;
+    return;
+  }
+  if (m.counter % 3 === 1) {
+    m.state = "breath";
+    m.stateT = BREATH_TIME;
+    m.touchCd = 0;
+    return;
+  }
+  const fx = Math.sin(m.yaw);
+  const fz = Math.cos(m.yaw);
+  const mx = m.x + fx * 3.6;
+  const mz = m.z + fz * 3.6;
+  const my = m.y + 1.4;
+  for (let i = 0; i < 3; i++) {
+    const tpx = p.x + (i - 1) * 3.2 * fz;
+    const tpz = p.z - (i - 1) * 3.2 * fx;
+    const T = 0.85 + i * 0.1;
+    const gr = 14;
+    g.spawnEnemyProjectile({
+      x: mx,
+      y: my,
+      z: mz,
+      vx: (tpx - mx) / T,
+      vy: (p.y + 0.6 - my) / T + 0.5 * gr * T,
+      vz: (tpz - mz) / T,
+      gravity: gr,
+      damage: m.damage * 0.7,
+      radius: 0.55,
+      color: "#ff7a2f",
+    });
+  }
+  g.burst(mx, my, mz, "#ffb347", 10, 6, "spark");
+  m.attackCd = cd(m) * (m.hp < m.maxHp * 0.5 ? 0.7 : 1);
+}
+
+/** Fire breath: hovers low, rears up, then sweeps a cone of fire that slowly tracks the player (dodge sideways or roll). */
+function breath(m: Monster, g: Game, dt: number, v: Vec, ground: number) {
+  const p = g.player;
+  m.stateT -= dt;
+  brake(m, 10, dt);
+  // Low enough that melee can reach the body from the side, at the risk of standing next to the flames.
+  m.vy = (Math.max(ground, p.y) + 2 - m.y) * 3;
+  const firing = m.stateT < BREATH_TIME - BREATH_WINDUP;
+  turn(m, Math.atan2(v.nx, v.nz), dt, firing ? 1.4 : 6);
+  const fx = Math.sin(m.yaw);
+  const fz = Math.cos(m.yaw);
+  const mx = m.x + fx * 2.6;
+  const mz = m.z + fz * 2.6;
+  const my = m.y + 1.9;
+  if (!firing) {
+    if (Math.random() < 0.5) g.burst(mx, my, mz, "#ffb347", 1, 1.5, "spark");
+  } else {
+    // Aim the cone at the ground slightly past the player so it sweeps the area they stand on.
+    const reach = Math.min(BREATH_RANGE, Math.max(4, v.dist + 1));
+    const ty = Math.max(heightAt(m.x + fx * reach, m.z + fz * reach), p.y) + 0.3;
+    const len = Math.hypot(reach - 2.6, ty - my) || 1;
+    const dh = (reach - 2.6) / len;
+    const dy = (ty - my) / len;
+    for (let i = 0; i < 5; i++) {
+      const s = rand(9, 14);
+      const jx = rand(-1, 1) * 2;
+      const jz = rand(-1, 1) * 2;
+      const life = rand(0.55, 0.85);
+      g.particles.push({
         x: mx,
         y: my,
         z: mz,
-        vx: (tpx - mx) / T,
-        vy: (p.y + 0.6 - my) / T + 0.5 * gr * T,
-        vz: (tpz - mz) / T,
-        gravity: gr,
-        damage: m.damage * 0.7,
-        radius: 0.55,
-        color: "#ff7a2f",
+        vx: fx * dh * s + jx,
+        vy: dy * s + rand(-0.6, 0.8),
+        vz: fz * dh * s + jz,
+        life,
+        max: life,
+        color: FIRE[(Math.random() * FIRE.length) | 0],
+        size: rand(0.22, 0.42),
+        gravity: -2,
+        shape: "circle",
       });
     }
-    g.burst(mx, my, mz, "#ffb347", 10, 6, "spark");
-    m.attackCd = m.def.attackCooldown * (m.hp < m.maxHp * 0.5 ? 0.7 : 1);
+    if (Math.random() < 0.15) g.burst(m.x + fx * reach, ty, m.z + fz * reach, "#ff7a2f", 4, 3, "spark");
+    if (m.touchCd <= 0) {
+      const px = p.x - m.x;
+      const pz = p.z - m.z;
+      const d = Math.hypot(px, pz);
+      const cos = d > 0.01 ? (px * fx + pz * fz) / d : 1;
+      if (d < BREATH_RANGE + 2.6 && cos > Math.cos(BREATH_HALF_ANGLE) && p.y < my + 1 && p.y > my - 6) {
+        if (g.damagePlayer(m.damage * BREATH_DAMAGE, m.x, m.z)) m.touchCd = BREATH_TICK;
+      }
+    }
+  }
+  if (m.stateT <= 0) {
+    m.state = "chase";
+    m.attackCd = cd(m);
   }
 }
 

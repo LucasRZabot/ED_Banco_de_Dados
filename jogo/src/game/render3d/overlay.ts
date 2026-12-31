@@ -51,7 +51,7 @@ export class Overlay {
     for (const m of game.monsters) {
       if (m.dead) continue;
       const d = Math.hypot(m.x - p.x, m.z - p.z);
-      const show = playing && (m.def.boss ? false : d < 34);
+      const show = playing && (m.def.boss || (m.def.elite && m.aggro) ? false : d < 34);
       let lab = this.monsterLabels.get(m.id);
       if (!show) {
         if (lab) lab.el.style.display = "none";
