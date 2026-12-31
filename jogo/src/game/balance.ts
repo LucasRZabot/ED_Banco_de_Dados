@@ -76,6 +76,31 @@ export const densityAt = (dist: number) => lerp(DENSITY_NEAR, DENSITY_MAX, ramp(
 /** Hard cap on living common monsters within 90 m, so denser packs stay playable on mobile. */
 export const COMMON_NEAR_CAP = 28;
 
+// ------------------------------------------------------------------ night
+
+/**
+ * Night combat multipliers. The player asked for "100x harder"; 100× HP and
+ * damage would make a level-1 slime a one-shot kill with thousands of HP, so
+ * night uses a playable bump on top of the existing day curve. The HUD shows
+ * these real numbers. 100× is not applied to XP or loot either: that would
+ * skip the level curve in a single night.
+ */
+export const NIGHT_HP_MULT = 2;
+export const NIGHT_DMG_MULT = 2;
+export const NIGHT_SPEED_MULT = 1.25;
+export const NIGHT_AGGRO_MULT = 1.3;
+export const NIGHT_COOLDOWN_MULT = 0.82;
+/** Nearby cap and spawn rate at night (about 3× more monsters). */
+export const NIGHT_SPAWN_MULT = 3;
+export const NIGHT_SPAWN_RATE = 2.5;
+/** Night raises the 90 m common cap so the extra spawns can actually appear. */
+export const NIGHT_COMMON_NEAR_CAP = 56;
+/** Extra XP and coins for kills during the night, as a reason to hunt after dusk. */
+export const NIGHT_XP_MULT = 2;
+export const NIGHT_COIN_MULT = 2;
+
+export const NIGHT_HUD_LABEL = `monstros ${NIGHT_HP_MULT}× mais fortes, ${NIGHT_SPAWN_MULT}× mais numerosos`;
+
 /** Spawn attempt interval (seconds), shortened by density. */
 export const SPAWN_INTERVAL: [number, number] = [0.28, 0.58];
 

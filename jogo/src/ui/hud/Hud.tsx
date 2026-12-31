@@ -1,4 +1,4 @@
-import { Backpack, Map as MapIcon, ScrollText, Settings, User } from "lucide-react";
+import { Backpack, Map as MapIcon, Moon, ScrollText, Settings, Sun, User } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getClass } from "../../game/classes/registry";
 import { formatMoney } from "../../game/loot/items";
@@ -92,6 +92,19 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
         </div>
       </div>
 
+      {/* Day / night */}
+      <div
+        data-testid="day-night-hud"
+        className="glass absolute flex items-center gap-1.5 rounded-2xl px-2.5 py-1"
+        style={{ left: "max(8px, env(safe-area-inset-left))", top: "calc(max(8px, env(safe-area-inset-top)) + 86px)" }}
+      >
+        {s.night ? <Moon size={14} className="text-indigo-100" /> : <Sun size={14} className="text-amber-200" />}
+        <div className="leading-tight">
+          <div className="text-[10px] font-black tracking-wide text-white text-outline">{s.night ? "NOITE" : s.dayPhase === "dusk" ? "ANOITECENDO" : s.dayPhase === "dawn" ? "AMANHECENDO" : "DIA"}</div>
+          {s.night && <div className="max-w-[240px] text-[9px] font-bold leading-snug text-indigo-100 text-outline">{s.nightLabel}</div>}
+        </div>
+      </div>
+
       {/* Mission card (reference: "MISSÃO 1" glass card) */}
       {q && objective && (
         <button
@@ -157,7 +170,7 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
       <Minimap onOpen={() => open("map")} />
 
       {/* Toasts */}
-      <div className="absolute flex flex-col gap-1" style={{ left: "max(8px, env(safe-area-inset-left))", top: 92 }}>
+      <div className="absolute flex flex-col gap-1" style={{ left: "max(8px, env(safe-area-inset-left))", top: 132 }}>
         {s.toasts.slice(-4).map((t) => (
           <div key={t.id} className="animate-float-up w-fit max-w-[52vw] rounded-full bg-slate-900/35 px-3 py-1 text-[12px] font-extrabold backdrop-blur-sm text-outline" style={{ color: t.color }}>
             {t.text}

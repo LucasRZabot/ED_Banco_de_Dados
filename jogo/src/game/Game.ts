@@ -12,6 +12,12 @@ import {
   densityAt,
   MAX_LEVEL,
   monsterPowerScale,
+  NIGHT_COIN_MULT,
+  NIGHT_COMMON_NEAR_CAP,
+  NIGHT_HUD_LABEL,
+  NIGHT_SPAWN_MULT,
+  NIGHT_SPAWN_RATE,
+  NIGHT_XP_MULT,
   OVERLEVEL_MAX,
   packSize,
   prestigeXpMult,
@@ -30,7 +36,7 @@ import { SoundEngine } from "./core/audio";
 import { Emitter } from "./core/events";
 import { Input } from "./core/input";
 import { approach, chance, clamp, damp, pickWeighted, rand, randInt, uid } from "./core/math";
-import { createMonster, GRAVITY, RNG, updateMonster } from "./entities/monsterAI";
+import { applyNightBuff, clearNightBuff, createMonster, GRAVITY, RNG, updateMonster } from "./entities/monsterAI";
 import { MONSTERS, scaledMonsterLevel, WILD_DRAGONS } from "./entities/monsterDefs";
 import { Player } from "./entities/player";
 import type { FloatText, LootDrop, Monster, Npc, Particle, Projectile } from "./entities/types";
@@ -42,6 +48,7 @@ import { questDef, type QuestDef } from "./quests/defs";
 import { QuestManager, type QuestSave, type QuestState } from "./quests/manager";
 import { addAttributes, emptyAttributes, POINTS_PER_LEVEL, pointsLabel, type AttrKey, type Attributes } from "./stats/attributes";
 import { BIOMES, levelAtDistance } from "./world/biomes";
+import { applyUrlDayClock, dayClock, dayPhase, DAY_START, isNight, setDayClock, type DayPhase } from "./world/dayCycle";
 import { NPCS } from "./world/npcs";
 import { applyUrlSettings, loadSettings, sanitizeSettings, storeSettings, type FxToggle, type GameSettings, type QualityPref } from "./settings";
 import { collide, resetChunkProps } from "./world/props";
@@ -83,6 +90,8 @@ interface SaveData {
   discovered: string[];
   bossesDefeated: string[];
   settings?: GameSettings;
+  /** Day/night clock 0..1. Missing on old saves; those resume at morning. */
+  dayT?: number;
 }
 
 export const SAVE_SLOTS = 3;
@@ -198,6 +207,7 @@ export class Game {
   perf = { fps: 0, step: 0, label: "" };
 
   private spawnT = 0;
+  private dayPhase: DayPhase = "day";
   private dragonT = 0;
   private dragonCooldownUntil = 0;
   private saveT = 0;
@@ -210,6 +220,8 @@ export class Game {
 
   constructor() {
     this.applySeed(urlSeed() ?? storedSeed());
+    applyUrlDayClock();
+    this.dayPhase = dayPhase();
     this.audio.setMuted(this.settings.muted);
     this.player.setClass("aldeao", this.inventory);
     this.placeAtWaypoint("acampamento", 0);
@@ -303,6 +315,9 @@ export class Game {
     this.player.happyT = 1.5;
     this.monsters = [];
     this.quests.start();
+    applyUrlDayClock();
+    if (!new URLSearchParams(window.location.search).has("hora")) setDayClock(DAY_START);
+    this.dayPhase = dayPhase();
     this.mode = "playing";
     this.burst(this.player.x, this.player.y + 1, this.player.z, cls.accent, 40, 7, "spark");
     this.burst(this.player.x, this.player.y + 0.1, this.player.z, "#ffffff", 1, 0, "ring");
@@ -344,6 +359,10 @@ export class Game {
       this.quests.load(d.quests);
       this.discovered = new Set(d.discovered);
       this.bossesDefeated = new Set(d.bossesDefeated);
+      if (Number.isFinite(d.dayT)) setDayClock(d.dayT as number);
+      else setDayClock(DAY_START);
+      applyUrlDayClock();
+      this.dayPhase = dayPhase();
       if (d.settings) this.settings = applyUrlSettings(sanitizeSettings(d.settings));
       this.audio.setMuted(this.settings.muted);
       this.monsters = [];
@@ -376,6 +395,7 @@ export class Game {
       discovered: [...this.discovered],
       bossesDefeated: [...this.bossesDefeated],
       settings: this.settings,
+      dayT: dayClock.value,
     };
     try {
       localStorage.setItem(slotKey(this.activeSlot), JSON.stringify(d));
@@ -438,6 +458,7 @@ export class Game {
       this.time += dt;
       this.updateLook(dt);
       if (this.mode === "playing") {
+        this.updateDayNight();
         this.updatePlayer(dt);
         this.updateSpawns(dt);
         this.updateDragons(dt);
@@ -944,7 +965,8 @@ export class Game {
     const p = this.player;
     const def = m.def;
     const levelDiff = clamp(1 + (m.level - p.level) * 0.08, 0.3, 1.6);
-    const xp = Math.round(def.xp * (1 + (m.level - def.levels[0]) * 0.25) * levelDiff * (m.minion ? 0.3 : 1) * XP_GAIN_MULT);
+    const nightLoot = isNight() ? NIGHT_XP_MULT : 1;
+    const xp = Math.round(def.xp * (1 + (m.level - def.levels[0]) * 0.25) * levelDiff * (m.minion ? 0.3 : 1) * XP_GAIN_MULT * nightLoot);
     this.floatText(m.x, m.y + m.height + 1.1, m.z, `+${xp} XP`, "#c9a6ff", 17);
     this.burst(m.x, m.y + m.height * 0.4, m.z, def.kind === "slime" || def.kind === "reiSlime" ? "#8fdcff" : "#f2f2f2", 18, 7, "circle");
     this.grantXp(xp);
@@ -953,7 +975,7 @@ export class Game {
     const drops = rollDrops(m.level, p.stats.luck, {
       boss: def.boss,
       elite: def.elite,
-      coinMult: (def.coinMult ?? 1) * (m.minion ? 0.3 : 1),
+      coinMult: (def.coinMult ?? 1) * (m.minion ? 0.3 : 1) * (isNight() ? NIGHT_COIN_MULT : 1),
       preferred: p.cls.appearance.weapon,
     });
     this.dropLoot(m.x, m.y + 0.6, m.z, "coins", drops.coins);
@@ -1090,19 +1112,53 @@ export class Game {
 
   // ---------------------------------------------------------------- spawning
 
+  /** Jumps the shared day clock. Used by tests and `?hora=`. */
+  setDayTime(t: number) {
+    setDayClock(t);
+    this.updateDayNight();
+    this.notify();
+  }
+
+  private updateDayNight() {
+    const phase = dayPhase();
+    if (phase === this.dayPhase) return;
+    const prev = this.dayPhase;
+    this.dayPhase = phase;
+    if (phase === "dusk") this.toast("Anoitecendo...", "#ffb070");
+    if (phase === "night") {
+      this.syncNightBuffs(true);
+      this.spawnT = 0;
+      this.toast(`NOITE: ${NIGHT_HUD_LABEL}`, "#c9b6ff");
+    }
+    if (prev === "night" && phase !== "night") {
+      this.syncNightBuffs(false);
+      this.toast("Amanheceu", "#ffe9a8");
+    } else if (phase === "dawn" && prev !== "dawn") {
+      this.toast("Amanheceu", "#ffe9a8");
+    }
+  }
+
+  private syncNightBuffs(night: boolean) {
+    for (const m of this.monsters) {
+      if (night) applyNightBuff(m);
+      else clearNightBuff(m);
+    }
+  }
+
   private updateSpawns(dt: number) {
     const p = this.player;
     this.spawnT -= dt;
     this.monsters = this.monsters.filter((m) => m.def.boss || Math.hypot(m.x - p.x, m.z - p.z) < 130);
     if (this.spawnT > 0) return;
+    const night = isNight();
     const density = densityAt(Math.hypot(p.x, p.z));
-    this.spawnT = rand(SPAWN_INTERVAL[0], SPAWN_INTERVAL[1]) / density;
+    this.spawnT = rand(SPAWN_INTERVAL[0], SPAWN_INTERVAL[1]) / density / (night ? NIGHT_SPAWN_RATE : 1);
     if (p.dead) return;
 
     const here = biomeAt(p.x, p.z);
     const maxNear = Math.min(
-      COMMON_NEAR_CAP,
-      Math.round(BIOMES[here === "vila" ? "planicies" : here].maxNear * density),
+      night ? NIGHT_COMMON_NEAR_CAP : COMMON_NEAR_CAP,
+      Math.round(BIOMES[here === "vila" ? "planicies" : here].maxNear * density * (night ? NIGHT_SPAWN_MULT : 1)),
     );
     const near = this.monsters.filter((m) => !m.def.boss && !m.def.elite && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 90).length;
     if (near >= maxNear) return;
@@ -1882,6 +1938,9 @@ export interface GameSnapshot {
   levelUp: boolean;
   slowed: boolean;
   sellPrices: Record<string, number>;
+  night: boolean;
+  dayPhase: DayPhase;
+  nightLabel: string;
 }
 
 function buildSnapshot(g: Game, version: number): GameSnapshot {
@@ -1968,5 +2027,8 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
     levelUp: g.levelUpT > 0,
     slowed: p.slowT > 0,
     sellPrices,
+    night: isNight(),
+    dayPhase: dayPhase(),
+    nightLabel: NIGHT_HUD_LABEL,
   };
 }

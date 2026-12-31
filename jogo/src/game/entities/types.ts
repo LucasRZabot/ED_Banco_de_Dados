@@ -28,6 +28,10 @@ export interface Monster extends Body3 {
   /** Distance-based multipliers from balance.difficultyAt, fixed at spawn. */
   aggroMult: number;
   cooldownMult: number;
+  /** Night speed bump; 1 during the day. */
+  speedMult: number;
+  /** True while night HP/damage/speed multipliers are applied. */
+  nightBuffed: boolean;
   state: MonsterState;
   stateT: number;
   attackCd: number;
