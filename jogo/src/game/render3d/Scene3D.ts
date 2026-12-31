@@ -14,7 +14,7 @@ import { buildDragon, buildGolem, DRAGON_LOOKS, buildSlime, buildWolf } from "./
 import { IDLE_POSE, swapInModel, weaponModel, type Figure, type FigurePose } from "./figure";
 import { buildHumanoid } from "./humanoid";
 import { Overlay } from "./overlay";
-import { Sky, SUN_DIR } from "./sky";
+import { atmosphereScale, DAY_SECONDS, dayClock, dayLight, lampGlowBoost, LIGHT_DIR, Sky, SUN_DIR, updateCelestial } from "./sky";
 import type { PostFX } from "./post";
 import { convertGlow, convertMaterials, FX, makeAlphaTexture, registerGlow, RENDER, setGlow, surface } from "./shaders";
 import { tryMonsterFigure } from "./monsterModels";
@@ -221,13 +221,23 @@ export class Scene3D {
   private envScene: THREE.Scene | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private envColor = new THREE.Color();
+  private envSky = new THREE.Color();
   private envAt = 0;
+  private envDay = 0;
   private post: PostFX | null = null;
   private postLoading = false;
   private disposed = false;
   private atmosInit = false;
+  /** Unmodulated biome blend; the day cycle tints copies of these so night never feeds back into the lerp. */
+  private biomeFog = new THREE.Color(FOG);
+  private biomeHemiSky = new THREE.Color("#e4f2ff");
+  private biomeHemiGround = new THREE.Color("#92c466");
+  private biomeSun = new THREE.Color("#fff1d2");
   private sunQ = new THREE.Quaternion();
   private sunQInv = new THREE.Quaternion();
+  private sunBasis = new THREE.Matrix4();
+  private sunOrigin = new THREE.Vector3();
+  private sunUp = new THREE.Vector3(0, 1, 0);
 
   private player: Ent | null = null;
   private npcs = new Map<string, Ent>();
@@ -301,7 +311,7 @@ export class Scene3D {
     this.sun.shadow.normalBias = 0.045;
     this.sun.shadow.radius = 1;
     this.sun.shadow.intensity = 0.6;
-    this.sunQ.setFromRotationMatrix(new THREE.Matrix4().lookAt(SUN_DIR, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)));
+    this.syncSunBasis();
     this.sunQInv.copy(this.sunQ).invert();
     this.overlay = new Overlay(overlayEl);
 
@@ -794,6 +804,8 @@ export class Scene3D {
 
   frame(dt: number) {
     this.t += dt;
+    dayClock.value = (dayClock.value + dt / DAY_SECONDS) % 1;
+    updateCelestial(dayClock.value);
     this.renderer.info.reset();
     const g = this.game;
     const p = g.player;
@@ -828,6 +840,7 @@ export class Scene3D {
     this.trackPerformance(this.frameMs / 1000);
     this.lastReal = now;
     this.syncPreference();
+    this.applyDayLighting();
   }
 
   /**
@@ -846,6 +859,10 @@ export class Scene3D {
       this.hemi.color,
       this.hemi.groundColor,
       this.sun.color,
+      this.biomeFog,
+      this.biomeHemiSky,
+      this.biomeHemiGround,
+      this.biomeSun,
     ];
     for (const c of colors) {
       if (linear) c.convertSRGBToLinear();
@@ -857,9 +874,9 @@ export class Scene3D {
         else c.convertLinearToSRGB();
       }
     }
-    this.sky.setLinear(linear);
     convertGlow(linear);
     convertMaterials([this.scene], linear, this.shared.filter((s): s is THREE.Material => !!(s as THREE.Material).isMaterial));
+    this.sky.setLinear(linear);
     this.atmosInit = false;
   }
 
@@ -868,12 +885,17 @@ export class Scene3D {
     const a = ATMOSPHERE[biomeAt(p.x, p.z)];
     const k = this.atmosInit ? damp(0.8, dt) : 1;
     this.atmosInit = true;
+    this.biomeFog.lerp(a.fog, k);
+    this.biomeHemiSky.lerp(a.hemiSky, k);
+    this.biomeHemiGround.lerp(a.hemiGround, k);
+    this.biomeSun.lerp(a.sun, k);
     const fog = (this.scene.fog as THREE.Fog).color;
-    fog.lerp(a.fog, k);
+    fog.copy(this.biomeFog);
     (this.scene.background as THREE.Color).copy(fog);
-    this.hemi.color.lerp(a.hemiSky, k);
-    this.hemi.groundColor.lerp(a.hemiGround, k);
-    this.sun.color.lerp(a.sun, k);
+    this.hemi.color.copy(this.biomeHemiSky);
+    this.hemi.groundColor.copy(this.biomeHemiGround);
+    this.sun.color.copy(this.biomeSun);
+    this.modulateAtmosphere();
     FX.sky.value.copy(fog).lerp(this.hemi.color, 0.35);
     FX.rim.value.copy(this.hemi.color).lerp(this.sun.color, 0.5);
     if (this.particles) {
@@ -882,11 +904,19 @@ export class Scene3D {
     }
   }
 
-  /** Image-based lighting baked from the procedural sky (with a ground-coloured lower hemisphere) into a PMREM. */
+  /**
+   * Image-based lighting baked from the procedural sky (with a ground-coloured lower hemisphere) into a PMREM.
+   * Rebuilt on a spaced interval so Médio/Alto do not pay a PMREM bake every frame as the day turns.
+   */
   private refreshEnvironment(force = false) {
     const fog = (this.scene.fog as THREE.Fog).color;
     const drift = Math.abs(fog.r - this.envColor.r) + Math.abs(fog.g - this.envColor.g) + Math.abs(fog.b - this.envColor.b);
-    if (!force && (drift < 0.03 || this.t - this.envAt < 1.5)) return;
+    const skyDrift =
+      Math.abs(this.hemi.color.r - this.envSky.r) + Math.abs(this.hemi.color.g - this.envSky.g) + Math.abs(this.hemi.color.b - this.envSky.b);
+    const dayDrift = Math.min(Math.abs(dayClock.value - this.envDay), 1 - Math.abs(dayClock.value - this.envDay));
+    const wait = this.mobile ? 8 : 6;
+    if (!force && this.t - this.envAt < wait) return;
+    if (!force && drift < 0.03 && skyDrift < 0.04 && dayDrift < 0.012) return;
     if (!this.pmrem) {
       this.pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envScene = new THREE.Scene();
@@ -896,7 +926,9 @@ export class Scene3D {
     this.envRT = this.pmrem.fromScene(this.envScene!, 0.04, 1, 2000);
     old?.dispose();
     this.envColor.copy(fog);
+    this.envSky.copy(this.hemi.color);
     this.envAt = this.t;
+    this.envDay = dayClock.value;
     this.scene.environment = this.envRT.texture;
   }
 
@@ -944,11 +976,18 @@ export class Scene3D {
   private updateReflection() {
     const s = this.game.settings;
     const scale = this.fx > 0 && s.reflections ? (this.fx === 2 ? 0.5 : 0.3) : 0;
-    this.world.setReflection(scale, this.width * this.pixelRatio, this.height * this.pixelRatio, this.scene.fog as THREE.Fog, SUN_DIR);
+    this.world.setReflection(scale, this.width * this.pixelRatio, this.height * this.pixelRatio, this.scene.fog as THREE.Fog, LIGHT_DIR);
+  }
+
+  /** Orients the shadow snap basis to the current key light (sun or moon). */
+  private syncSunBasis() {
+    this.sunQ.setFromRotationMatrix(this.sunBasis.lookAt(LIGHT_DIR, this.sunOrigin, this.sunUp));
+    this.sunQInv.copy(this.sunQ).invert();
   }
 
   /** Keeps the sun's shadow box centred on the player, snapped to whole shadow texels so edges do not shimmer. */
   private placeSun(x: number, y: number, z: number) {
+    this.syncSunBasis();
     const c = this.v.set(x, y, z);
     if (this.fx > 0) {
       const texel = (SHADOW[this.fx].extent * 2) / SHADOW[this.fx].size;
@@ -958,8 +997,35 @@ export class Scene3D {
       c.applyQuaternion(this.sunQ);
     }
     this.sun.target.position.copy(c);
-    this.sun.position.copy(SUN_DIR).multiplyScalar(160).add(c);
+    this.sun.position.copy(LIGHT_DIR).multiplyScalar(160).add(c);
     this.sun.target.updateMatrixWorld();
+  }
+
+  /**
+   * Tints the already-blended biome fog, bounce and sunlight. Multipliers keep the Floresta Sussurrante blue-green
+   * instead of replacing it with a generic night swatch.
+   */
+  private modulateAtmosphere() {
+    const s = atmosphereScale();
+    const fog = (this.scene.fog as THREE.Fog).color;
+    fog.setRGB(fog.r * s.r, fog.g * s.g, fog.b * s.b);
+    (this.scene.background as THREE.Color).copy(fog);
+    this.hemi.color.setRGB(this.hemi.color.r * s.r, this.hemi.color.g * s.g, this.hemi.color.b * s.b);
+    const ground = 0.62 + 0.38 * ((s.r + s.g + s.b) / 3);
+    this.hemi.groundColor.setRGB(this.hemi.groundColor.r * ground, this.hemi.groundColor.g * ground, this.hemi.groundColor.b * ground);
+    this.sun.color.setRGB(this.sun.color.r * Math.min(1.15, s.r + 0.12), this.sun.color.g * s.g, this.sun.color.b * Math.min(1.05, s.b + 0.08));
+    this.sky.horizon.value = fog;
+    this.applyDayLighting();
+  }
+
+  /** Hemisphere stays high at night; windows, lamps and IBL follow the clock. */
+  private applyDayLighting() {
+    const L = dayLight();
+    this.sun.intensity = L.sun;
+    this.hemi.intensity = (this.fx > 0 ? 0.45 : 1.2) * L.hemi;
+    this.sun.shadow.intensity = L.shadow;
+    if (this.fx > 0) this.scene.environmentIntensity = L.env;
+    FX.windowGlow.value = (this.fx > 0 ? 1.5 : 0.35) * lampGlowBoost();
   }
 
   /**
