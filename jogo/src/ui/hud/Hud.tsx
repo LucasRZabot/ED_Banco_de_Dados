@@ -179,7 +179,7 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
 
       {finePointer && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/30 px-3 py-1 text-[11px] font-bold text-white/90 backdrop-blur-sm">
-          W/S ou ↑/↓ andar · A/D ou ←/→ girar · Mouse câmera · Espaço pular · J/Clique atacar · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
+          W/S ou ↑/↓ andar · A/D ou ←/→ girar · Clique na tela p/ girar câmera (Esc solta) · Espaço pular · J/Clique atacar · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
         </div>
       )}
     </div>
