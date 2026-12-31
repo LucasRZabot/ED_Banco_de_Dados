@@ -8,6 +8,7 @@ import {
   DRAGON_MIN_DIST,
   DRAGON_MIN_PLAYER_LEVEL,
   DRAGON_SECOND_DIST,
+  COMMON_NEAR_CAP,
   densityAt,
   MAX_LEVEL,
   monsterPowerScale,
@@ -16,6 +17,7 @@ import {
   prestigeXpMult,
   respecCost,
   scaledSpawnChance,
+  SLIME_PAIR_CHANCE,
   SPAWN_INTERVAL,
   STAFF_AOE_DAMAGE,
   STAFF_AOE_RADIUS,
@@ -1098,7 +1100,10 @@ export class Game {
     if (p.dead) return;
 
     const here = biomeAt(p.x, p.z);
-    const maxNear = Math.round(BIOMES[here === "vila" ? "planicies" : here].maxNear * density);
+    const maxNear = Math.min(
+      COMMON_NEAR_CAP,
+      Math.round(BIOMES[here === "vila" ? "planicies" : here].maxNear * density),
+    );
     const near = this.monsters.filter((m) => !m.def.boss && !m.def.elite && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 90).length;
     if (near >= maxNear) return;
 
@@ -1119,7 +1124,7 @@ export class Game {
     const cap = Math.max(def.levels[1] + OVERLEVEL_MAX, distLevel + OVERLEVEL_MAX, 80);
     const level = clamp(distLevel + randInt(-1, 1), def.levels[0], cap);
     const pack = packSize(d, def.ai === "heavy", Math.random);
-    const count = Math.min(maxNear - near, kind === "slime" && pack === 1 && chance(0.35) ? 2 : pack);
+    const count = Math.min(maxNear - near, kind === "slime" && pack === 1 && chance(SLIME_PAIR_CHANCE) ? 2 : pack);
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
       const r = i === 0 ? 0 : rand(2, 3.5);
