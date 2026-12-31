@@ -196,6 +196,57 @@ export function terrainColor(x: number, z: number, h: number, ny: number, out: R
   return out;
 }
 
+export type Surf = [number, number, number, number];
+
+/**
+ * Weights of the textured ground layers used on Médio/Alto (grass, forest floor, dirt, rock), following the same
+ * biome, altitude and slope rules as terrainColor. Whatever is left up to 1 keeps the flat palette colour: snow, sand
+ * and the lake bed. ny is the (smoothed) surface normal's y component.
+ */
+export function terrainSurface(x: number, z: number, h: number, ny: number, out: Surf): Surf {
+  const d = Math.hypot(x, z);
+  const w = d * (1 + 0.2 * nWarp.noise(x * 0.0021 + 17, z * 0.0021 - 9));
+  const patch = nPatch.noise(x * 0.045, z * 0.045) * 0.5 + 0.5;
+  const s1 = smoothstep(clamp((w - 255) / 90, 0, 1));
+  const s2 = smoothstep(clamp((w - 575) / 90, 0, 1));
+  const s3 = smoothstep(clamp((w - 905) / 90, 0, 1));
+  const wp = 1 - s1;
+  const wf = s1 * (1 - s2);
+  const wr = s2 * (1 - s3);
+  const wm = s3;
+  const snowT = smoothstep(clamp((h + nPatch.noise(x * 0.03, z * 0.03) * 7 - 16) / 18, 0, 1));
+
+  let grass = wp + wf * 0.3 * patch + wr * (1 - patch);
+  let forest = wf * (1 - 0.3 * patch);
+  let dirt = wr * patch;
+  let rock = wm * (1 - snowT);
+
+  const vil = 1 - smoothstep(clamp((d - 52) / 26, 0, 1));
+  if (vil > 0) {
+    const plaza = 1 - smoothstep(clamp((d - 14) / 5, 0, 1));
+    grass = grass * (1 - vil) + vil * (1 - plaza);
+    forest *= 1 - vil;
+    dirt = dirt * (1 - vil) + vil * plaza;
+    rock *= 1 - vil;
+  }
+
+  const steep = smoothstep(clamp((0.9 - ny) / 0.2, 0, 1));
+  if (steep > 0) {
+    const k = steep * (wm > 0.5 && snowT > 0.6 ? 0.45 : 1) * 0.95;
+    grass *= 1 - k;
+    forest *= 1 - k;
+    dirt *= 1 - k;
+    rock = rock * (1 - k) + k;
+  }
+
+  const keep = h < 1.1 ? 1 - smoothstep(clamp((1.1 - h) / 0.9, 0, 1)) : 1;
+  out[0] = grass * keep;
+  out[1] = forest * keep;
+  out[2] = dirt * keep;
+  out[3] = rock * keep;
+  return out;
+}
+
 // ---------------------------------------------------------------- queries
 
 /** Nearest location (coarse search) whose biome spawns the given monster kind. */

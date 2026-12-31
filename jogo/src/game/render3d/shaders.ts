@@ -69,7 +69,7 @@ export function surface(level: FxTier, base: THREE.MeshLambertMaterialParameters
   return m;
 }
 
-const NOISE = /* glsl */ `
+export const NOISE = /* glsl */ `
 float fxHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float fxNoise(vec2 p) {
   vec2 i = floor(p);
@@ -136,6 +136,20 @@ export function propMaterial(level: FxTier, roughness = 0.9) {
   return surface(level, { color: "#ffffff" }, { roughness });
 }
 
+/** View-dependent glints on snow-coloured facets; needs `fxSparkle`, `vColor` and `vFxWorld`. */
+export const SNOW_GLINT = /* glsl */ `
+if (fxSparkle > 0.0) {
+  float fxSnow = smoothstep(0.78, 0.9, min(vColor.r, min(vColor.g, vColor.b)));
+  vec3 fxEye = vFxWorld - cameraPosition;
+  float fxDist = length(fxEye);
+  if (fxSnow > 0.0 && fxDist < 70.0) {
+    vec2 fxCell = floor(vFxWorld.xz * 7.0);
+    float fxView = fxHash(fxCell + floor(normalize(fxEye).xz * 30.0));
+    float fxGlint = step(0.985, fxView) * fxSnow * (1.0 - fxDist / 70.0);
+    totalEmissiveRadiance += vec3(1.6, 1.65, 1.8) * fxGlint * fxSparkle;
+  }
+}`;
+
 /**
  * Terrain on Médio/Alto: per-facet macro colour variation (a flat varying keeps every triangle a single colour) and view-dependent
  * glints on snow when sparkle is on.
@@ -162,21 +176,7 @@ float fxV = vFxVar - 0.5;
 diffuseColor.rgb *= 1.0 + fxV * 0.16;
 diffuseColor.rgb += vec3(0.035, 0.025, -0.02) * fxV;`,
       )
-      .replace(
-        "#include <emissivemap_fragment>",
-        `#include <emissivemap_fragment>
-if (fxSparkle > 0.0) {
-  float fxSnow = smoothstep(0.78, 0.9, min(vColor.r, min(vColor.g, vColor.b)));
-  vec3 fxEye = vFxWorld - cameraPosition;
-  float fxDist = length(fxEye);
-  if (fxSnow > 0.0 && fxDist < 70.0) {
-    vec2 fxCell = floor(vFxWorld.xz * 7.0);
-    float fxView = fxHash(fxCell + floor(normalize(fxEye).xz * 30.0));
-    float fxGlint = step(0.985, fxView) * fxSnow * (1.0 - fxDist / 70.0);
-    totalEmissiveRadiance += vec3(1.6, 1.65, 1.8) * fxGlint * fxSparkle;
-  }
-}`,
-      );
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${SNOW_GLINT}`);
   };
   m.customProgramCacheKey = () => "fx-terrain";
   return m;
