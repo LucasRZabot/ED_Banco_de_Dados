@@ -10,6 +10,8 @@ export interface GameSettings {
   volumetric: boolean;
   /** Planar reflection on water. */
   reflections: boolean;
+  /** Silence procedural sound effects. */
+  muted: boolean;
 }
 
 export type FxToggle = "outlines" | "motionBlur" | "volumetric" | "reflections";
@@ -57,7 +59,14 @@ export const PRESET_STEP: Record<Exclude<QualityPref, "auto">, number> = { alto:
 
 export const QUALITY_LABELS: Record<QualityPref, string> = { auto: "Auto", baixo: "Baixo", medio: "Médio", alto: "Alto" };
 
-export const DEFAULT_SETTINGS: GameSettings = { quality: "auto", outlines: false, motionBlur: false, volumetric: true, reflections: true };
+export const DEFAULT_SETTINGS: GameSettings = {
+  quality: "auto",
+  outlines: false,
+  motionBlur: false,
+  volumetric: true,
+  reflections: true,
+  muted: false,
+};
 
 const SETTINGS_KEY = "ether2050-settings";
 
@@ -70,10 +79,11 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     motionBlur: typeof r?.motionBlur === "boolean" ? r.motionBlur : DEFAULT_SETTINGS.motionBlur,
     volumetric: typeof r?.volumetric === "boolean" ? r.volumetric : DEFAULT_SETTINGS.volumetric,
     reflections: typeof r?.reflections === "boolean" ? r.reflections : DEFAULT_SETTINGS.reflections,
+    muted: typeof r?.muted === "boolean" ? r.muted : DEFAULT_SETTINGS.muted,
   };
 }
 
-/** `?quality=` and `?outlines=` / `?motionBlur=` / `?volumetric=` / `?reflections=` (0|1) override the stored choice. */
+/** `?quality=` and `?outlines=` / `?motionBlur=` / `?volumetric=` / `?reflections=` / `?muted=` (0|1) override the stored choice. */
 export function applyUrlSettings(s: GameSettings): GameSettings {
   try {
     const q = new URLSearchParams(window.location.search);
@@ -84,6 +94,8 @@ export function applyUrlSettings(s: GameSettings): GameSettings {
       const v = q.get(k);
       if (v === "0" || v === "1") out[k] = v === "1";
     }
+    const muted = q.get("muted");
+    if (muted === "0" || muted === "1") out.muted = muted === "1";
     return out;
   } catch {
     return s;

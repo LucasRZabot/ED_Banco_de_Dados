@@ -2,8 +2,9 @@ import * as THREE from "three";
 import { structures } from "../world/props";
 import { heightAt } from "../world/terrain";
 import { colored, merge, place } from "./geo";
-import { registerGlow, structureMaterial, type Surface } from "./shaders";
+import { FX, registerGlow, structureMaterial, type Surface } from "./shaders";
 import type { FxTier } from "../settings";
+import { lampGlowBoost } from "./sky";
 
 /** Coloured part with the `glowMask` flag the structure material uses for emissive windows and lamps. */
 function col(g: THREE.BufferGeometry, color: string, glow = 0) {
@@ -95,6 +96,7 @@ export class Structures {
   private beams: THREE.Mesh[] = [];
   private solids: THREE.Mesh[] = [];
   private mats: Surface[];
+  private flameMat: THREE.MeshBasicMaterial;
   private disposables: (THREE.BufferGeometry | THREE.Material)[] = [];
 
   constructor() {
@@ -111,6 +113,7 @@ export class Structures {
     this.disposables.push(...houseGeos, ...tentGeos, lamp, well, stall, campfire, wp);
 
     const flameMat = registerGlow(new THREE.MeshBasicMaterial({ color: "#ffa23a" }), 2.4);
+    this.flameMat = flameMat;
     const flameGeo = new THREE.ConeGeometry(0.45, 1.3, 6);
     const crystalMat = registerGlow(new THREE.MeshBasicMaterial({ color: "#5fe6ff" }), 2);
     const crystalGeo = new THREE.OctahedronGeometry(0.75, 0);
@@ -181,6 +184,10 @@ export class Structures {
   }
 
   update(t: number) {
+    const glow = (FX.sparkle.value > 0.5 ? 2.4 : 1) * lampGlowBoost();
+    this.flameMat.color.set("#ffa23a");
+    if (FX.linear.value > 0.5) this.flameMat.color.convertSRGBToLinear();
+    this.flameMat.color.multiplyScalar(glow);
     this.flames.forEach((f, i) => {
       const k = 1 + Math.sin(t * 11 + i) * 0.14 + Math.sin(t * 17) * 0.08;
       f.scale.set(k, 0.9 + (k - 1) * 2, k);
