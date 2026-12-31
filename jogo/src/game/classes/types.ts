@@ -25,6 +25,8 @@ export interface Appearance {
   glowEyes?: string;
   weapon: WeaponType;
   weaponColor?: string;
+  /** Which CC0 sword model the 3D view uses (Espada Longa defaults to the estoc). */
+  weaponModel?: "saber" | "katana" | "estoc";
   scale?: number;
 }
 

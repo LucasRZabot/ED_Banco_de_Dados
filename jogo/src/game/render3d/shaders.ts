@@ -16,7 +16,22 @@ export const FX = {
   /** Colour reflected by water and used for rim light, follows the biome horizon. */
   sky: { value: new THREE.Color("#c9e8f7") },
   rim: { value: new THREE.Color("#fff4dc") },
+  /** 1 while Médio/Alto render in linear space. Custom shaders decode their display colours when this is set. */
+  linear: { value: 0 },
+  /** 1 when a linear frame is drawn straight to the canvas, before the post stack has loaded. */
+  encode: { value: 0 },
 };
+
+/** GLSL helper shared by the custom shaders: display colour in, pipeline colour out. */
+export const FX_COLOR_OUT = /* glsl */ `
+uniform float fxLinear;
+uniform float fxEncode;
+vec3 fxToLinear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+vec3 fxPresent(vec3 c) {
+  if (fxLinear > 0.5) c = fxToLinear(c);
+  if (fxEncode > 0.5) c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+  return c;
+}`;
 
 /**
  * Material level, chosen per quality tier: 0 = Lambert (Auto/Baixo), 1 = PBR MeshStandard lit by the sky IBL (Médio),
@@ -26,6 +41,58 @@ export const FX = {
 export const RENDER = { level: 0 as FxTier };
 
 export type Surface = THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
+
+/**
+ * Colour pipeline. Tier 0 keeps the original display-space look: ColorManagement off, no output encoding, palette hex
+ * values used as-is. Médio/Alto render linear (ColorManagement on, sRGB output) so PBR textures and GLB materials
+ * light correctly. Vertex and instance colours stay display values on every tier; materials flagged `FX_SRGB_VCOLOR`
+ * decode them per fragment, so geometry never has to be rebuilt when the tier changes.
+ */
+THREE.ShaderChunk.color_fragment = /* glsl */ `
+#if defined( FX_SRGB_VCOLOR ) && defined( USE_COLOR_ALPHA )
+  diffuseColor *= vec4( pow( max( vColor.rgb, vec3( 0.0 ) ), vec3( 2.2 ) ), vColor.a );
+#elif defined( FX_SRGB_VCOLOR ) && defined( USE_COLOR )
+  diffuseColor.rgb *= pow( max( vColor.rgb, vec3( 0.0 ) ), vec3( 2.2 ) );
+#else
+${THREE.ShaderChunk.color_fragment}
+#endif`;
+
+export const SRGB_VCOLOR = { FX_SRGB_VCOLOR: "" };
+
+const COLOR_KEYS = ["color", "emissive", "specular", "sheenColor", "attenuationColor"] as const;
+
+/**
+ * Re-expresses the colours of long-lived materials (world, sky, rings...) when the pipeline switches between display
+ * and linear values. Glow materials (see setGlow), shader materials and GLB assets (always linear) are skipped;
+ * a material that was never converted is assumed to have been created under the previous pipeline.
+ */
+export function convertMaterials(roots: THREE.Object3D[], linear: boolean, extra: THREE.Material[] = []) {
+  const seen = new Set<THREE.Material>();
+  const convert = (m: THREE.Material) => {
+    if (seen.has(m)) return;
+    seen.add(m);
+    if ((m as THREE.ShaderMaterial).isShaderMaterial || m.userData.linearAsset || glowMats.has(m as THREE.Material & { color: THREE.Color })) return;
+    if (m.userData.linear === linear) return;
+    m.userData.linear = linear;
+    const rec = m as unknown as Record<string, unknown>;
+    for (const k of COLOR_KEYS) {
+      const c = rec[k];
+      if (c instanceof THREE.Color) {
+        if (linear) c.convertSRGBToLinear();
+        else c.convertLinearToSRGB();
+      }
+    }
+  };
+  for (const r of roots) {
+    r.traverse((o) => {
+      const mat = (o as THREE.Mesh).material;
+      if (!mat) return;
+      if (Array.isArray(mat)) mat.forEach(convert);
+      else convert(mat);
+    });
+  }
+  extra.forEach(convert);
+}
 
 export interface PbrOpts {
   roughness?: number;
@@ -44,7 +111,7 @@ export function surface(level: FxTier, base: THREE.MeshLambertMaterialParameters
   if (level === 0) return new THREE.MeshLambertMaterial(params);
   const std = { ...(params as THREE.MeshStandardMaterialParameters), roughness: pbr.roughness ?? 0.82, metalness: pbr.metalness ?? 0 };
   const phys = level === 2 && (pbr.clearcoat || pbr.sheen || pbr.iridescence || pbr.transmission);
-  if (!phys) return new THREE.MeshStandardMaterial(std);
+  if (!phys) return tagLinear(new THREE.MeshStandardMaterial(std), !!base.vertexColors);
   const m = new THREE.MeshPhysicalMaterial(std);
   if (pbr.clearcoat) {
     m.clearcoat = pbr.clearcoat;
@@ -66,6 +133,13 @@ export function surface(level: FxTier, base: THREE.MeshLambertMaterialParameters
     m.thickness = pbr.thickness ?? 0.6;
     m.ior = 1.33;
   }
+  return tagLinear(m, !!base.vertexColors);
+}
+
+/** Marks a material created under the current pipeline and, for vertex colours, asks the shader to decode them. */
+function tagLinear<T extends THREE.Material>(m: T, vertexColors: boolean): T {
+  m.userData.linear = THREE.ColorManagement.enabled;
+  if (vertexColors) m.defines = { ...SRGB_VCOLOR };
   return m;
 }
 
@@ -155,7 +229,7 @@ if (fxSparkle > 0.0) {
  * glints on snow when sparkle is on.
  */
 export function terrainMaterial(level: FxTier) {
-  const m = surface(level, { vertexColors: true }, { roughness: 0.93 });
+  const m = surface(level, { vertexColors: true, flatShading: level === 0 }, { roughness: 0.93 });
   if (level === 0) return m;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.fxSparkle = FX.sparkle;
@@ -257,6 +331,7 @@ export function waterMaterial() {
     shader.uniforms.fxTime = FX.time;
     shader.uniforms.fxSky = FX.sky;
     shader.uniforms.fxSparkle = FX.sparkle;
+    shader.uniforms.fxLinear = FX.linear;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${WAVES}\nuniform float fxTime;\nvarying vec3 vFxWorld;`)
       .replace(
@@ -267,11 +342,12 @@ transformed.y += fxWave(fxW.xz, fxTime);
 vFxWorld = fxW;`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${NOISE}\nuniform vec3 fxSky;\nuniform float fxTime;\nuniform float fxSparkle;\nvarying vec3 vFxWorld;`)
+      .replace("#include <common>", `#include <common>\n${NOISE}\nuniform vec3 fxSky;\nuniform float fxTime;\nuniform float fxSparkle;\nuniform float fxLinear;\nvarying vec3 vFxWorld;`)
       .replace(
         "#include <opaque_fragment>",
         `float fxF = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
 vec3 fxDeep = vec3(0.13, 0.48, 0.72);
+if (fxLinear > 0.5) fxDeep = pow(fxDeep, vec3(2.2));
 outgoingLight = mix(mix(fxDeep, outgoingLight, 0.7), fxSky * 0.95, clamp(fxF * 0.6, 0.0, 0.55));
 #ifdef FX_RIPPLES
 {
@@ -412,4 +488,19 @@ export function setGlow(on: boolean) {
   glowOn = on;
   for (const [m, g] of glowMats) m.color.copy(g.base).multiplyScalar(on ? g.boost : 1);
   FX.windowGlow.value = on ? 1.5 : 0.35;
+}
+
+/** Glow bases are stored in the pipeline that created them; convert them when Médio/Alto switches to linear. */
+export function convertGlow(linear: boolean) {
+  for (const [m, g] of glowMats) {
+    if (!!m.userData.linear === linear) continue;
+    if (linear) {
+      g.base.convertSRGBToLinear();
+      m.color.convertSRGBToLinear();
+    } else {
+      g.base.convertLinearToSRGB();
+      m.color.convertLinearToSRGB();
+    }
+    m.userData.linear = linear;
+  }
 }

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { FX } from "./shaders";
+import { FX, FX_COLOR_OUT } from "./shaders";
 
 /** Atlas cells: soft dot, four-point spark, snowflake, leaf. */
 export const CELL = { dot: 0, spark: 1, flake: 2, leaf: 3 } as const;
@@ -125,13 +125,15 @@ const FRAG = /* glsl */ `
   varying vec2 vUv;
   varying vec4 vCol;
   varying float vCell;
+  ${FX_COLOR_OUT}
   void main() {
     float a = texture2D(uAtlas, vec2((vCell + vUv.x) * 0.25, vUv.y)).a * vCol.a;
     if (a < 0.02) discard;
+    vec3 rgb = fxPresent(vCol.rgb);
     #ifdef ADDITIVE
-    gl_FragColor = vec4(vCol.rgb * a, 1.0);
+    gl_FragColor = vec4(rgb * a, 1.0);
     #else
-    gl_FragColor = vec4(vCol.rgb, a);
+    gl_FragColor = vec4(rgb, a);
     #endif
   }`;
 
@@ -188,7 +190,7 @@ export class GpuParticles {
       geo.setAttribute("aC", c);
       geo.instanceCount = CAP;
       const mat = new THREE.ShaderMaterial({
-        uniforms: { uTime: FX.time, uAtlas: { value: this.atlas } },
+        uniforms: { uTime: FX.time, uAtlas: { value: this.atlas }, fxLinear: FX.linear, fxEncode: FX.encode },
         vertexShader: BURST_VERT,
         fragmentShader: FRAG,
         defines: additive ? { ADDITIVE: "" } : {},
@@ -216,7 +218,7 @@ export class GpuParticles {
     this.ambientGeo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seeds, 4));
     this.ambientGeo.instanceCount = 0;
     this.ambientMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: FX.time, uAtlas: { value: this.atlas }, uCam: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(56, 26, 56) }, uAmount: { value: this.amount } },
+      uniforms: { uTime: FX.time, uAtlas: { value: this.atlas }, uCam: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(56, 26, 56) }, uAmount: { value: this.amount }, fxLinear: FX.linear, fxEncode: FX.encode },
       vertexShader: AMBIENT_VERT,
       fragmentShader: FRAG,
       transparent: true,
@@ -244,6 +246,8 @@ export class GpuParticles {
     b.v.setXYZW(i, vx, vy, vz, life);
     b.m.setXYZW(i, size, cell, gravity, spin);
     this.col.set(color);
+    // Particle colours stay display values; the fragment shader decodes them on the linear tiers.
+    if (THREE.ColorManagement.enabled) this.col.convertLinearToSRGB();
     b.c.setXYZ(i, this.col.r, this.col.g, this.col.b);
     b.lo = Math.min(b.lo, i);
     b.hi = Math.max(b.hi, i);

@@ -175,6 +175,14 @@ class CompositePass extends Pass {
           color = OUT * rrtOdt(IN * color);
           return pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
         }
+        vec3 acesLinear(vec3 color) {
+          const mat3 IN = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
+          const mat3 OUT = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
+          // the scene is already linear; tone-map and re-encode for the canvas
+          color = max(color, 0.0) * exposure / 0.6;
+          color = OUT * rrtOdt(IN * color);
+          return pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+        }
 
         void main() {
           float depth = texture2D(tDepth, vUv).x;
@@ -230,7 +238,11 @@ class CompositePass extends Pass {
 
           if (rays > 0.0) col += texture2D(tRays, vUv).rgb * rayColor * rays;
 
+          #ifdef LINEAR_IN
+          col = acesLinear(col);
+          #else
           col = aces(col);
+          #endif
           float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
           col = mix(vec3(l), col, saturation);
           col += mix(vec3(-0.012, 0.0, 0.025), vec3(0.03, 0.012, -0.022), smoothstep(0.15, 0.85, l));
@@ -321,6 +333,7 @@ export class PostFX {
     this.rays = new GodRaysPass(camera);
     this.composer.addPass(this.rays);
     this.composite = new CompositePass(camera, this.rays.target.texture);
+    this.composite.setDefine("LINEAR_IN", true);
     this.composer.addPass(this.composite);
     this.composer.addPass(this.fxaa);
     this.composer.addPass(this.smaa);

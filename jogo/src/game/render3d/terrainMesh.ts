@@ -20,7 +20,8 @@ function jitter(ix: number, iz: number, seed: number): [number, number] {
  * The textured ground of Médio/Alto also reads two per-vertex attributes: `surf`, the grass / forest / dirt / rock
  * layer weights, and `snrm`, a smoothed normal used to blend the triplanar projections without seams between facets.
  */
-export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THREE.BufferGeometry {
+export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2, smooth = false): THREE.BufferGeometry {
+  if (smooth) return buildSmoothChunk(cx, cz, lod);
   const n = CELLS[lod];
   const step = CHUNK / n;
   const fineStep = Math.round(step / FINE_CELL);
@@ -171,4 +172,158 @@ export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THRE
   g.computeBoundingSphere();
   g.computeBoundingBox();
   return g;
+}
+
+/**
+ * Indexed terrain for Médio/Alto: shared vertices, `computeVertexNormals()`, then border normals replaced by a
+ * finite difference of `heightAt` so neighbouring chunks light the same way. Skirts stay, to hide LOD cracks.
+ */
+function buildSmoothChunk(cx: number, cz: number, lod: 0 | 1 | 2): THREE.BufferGeometry {
+  const n = CELLS[lod];
+  const step = CHUNK / n;
+  const fineStep = Math.round(step / FINE_CELL);
+  const seed = getWorldSeed();
+  const x0 = cx * CHUNK;
+  const z0 = cz * CHUNK;
+  const fix = cx * (CHUNK / FINE_CELL);
+  const fiz = cz * (CHUNK / FINE_CELL);
+  const side = n + 1;
+  const count = side * side;
+  const pos = new Float32Array(count * 3);
+  const col = new Float32Array(count * 3);
+  const surf = new Uint8Array(count * 4);
+  const snrm = new Int8Array(count * 3);
+  const c: [number, number, number] = [0, 0, 0];
+  const s: Surf = [0, 0, 0, 0];
+
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const [jx, jz] = jitter(fix + i * fineStep, fiz + j * fineStep, seed);
+      const x = x0 + i * step + jx;
+      const z = z0 + j * step + jz;
+      const y = heightAt(x, z);
+      const k = j * side + i;
+      pos[k * 3] = x;
+      pos[k * 3 + 1] = y;
+      pos[k * 3 + 2] = z;
+      terrainColor(x, z, y, 1, c);
+      col[k * 3] = c[0];
+      col[k * 3 + 1] = c[1];
+      col[k * 3 + 2] = c[2];
+    }
+  }
+
+  const index: number[] = [];
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const a = j * side + i;
+      const b = a + 1;
+      const d = a + side;
+      const e = d + 1;
+      if ((i + j) % 2 === 0) index.push(a, d, b, b, d, e);
+      else index.push(a, d, e, a, e, b);
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+
+  const nrm = g.attributes.normal;
+  const eps = Math.max(0.6, step * 0.35);
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const k = j * side + i;
+      const border = i === 0 || j === 0 || i === n || j === n;
+      let nx = nrm.getX(k);
+      let ny = nrm.getY(k);
+      let nz = nrm.getZ(k);
+      if (border) {
+        const x = pos[k * 3];
+        const z = pos[k * 3 + 2];
+        const hx = heightAt(x + eps, z) - heightAt(x - eps, z);
+        const hz = heightAt(x, z + eps) - heightAt(x, z - eps);
+        nx = -hx;
+        ny = 2 * eps;
+        nz = -hz;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len;
+        ny /= len;
+        nz /= len;
+        nrm.setXYZ(k, nx, ny, nz);
+      }
+      if (ny < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+        nrm.setXYZ(k, nx, ny, nz);
+      }
+      snrm[k * 3] = Math.round(nx * 127);
+      snrm[k * 3 + 1] = Math.round(ny * 127);
+      snrm[k * 3 + 2] = Math.round(nz * 127);
+      terrainSurface(pos[k * 3], pos[k * 3 + 2], pos[k * 3 + 1], ny, s);
+      for (let q = 0; q < 4; q++) surf[k * 4 + q] = Math.round(Math.min(1, s[q]) * 255);
+      // Re-sample the palette with the real slope so cliffs stay rocky.
+      terrainColor(pos[k * 3], pos[k * 3 + 2], pos[k * 3 + 1], ny, c);
+      col[k * 3] = c[0];
+      col[k * 3 + 1] = c[1];
+      col[k * 3 + 2] = c[2];
+    }
+  }
+
+  const drop = SKIRT[lod];
+  const skirtPos: number[] = [];
+  const skirtCol: number[] = [];
+  const skirtNrm: number[] = [];
+  const skirtSurf: number[] = [];
+  const skirtIdx: number[] = [];
+  const edge = (ia: number, ib: number, outX: number, outZ: number) => {
+    const base = count + skirtPos.length / 3;
+    for (const k of [ia, ib]) {
+      skirtPos.push(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2], pos[k * 3], pos[k * 3 + 1] - drop, pos[k * 3 + 2]);
+      for (let t = 0; t < 2; t++) {
+        skirtCol.push(col[k * 3] * 0.85, col[k * 3 + 1] * 0.85, col[k * 3 + 2] * 0.85);
+        skirtNrm.push(outX, 0, outZ);
+        for (let q = 0; q < 4; q++) skirtSurf.push(surf[k * 4 + q]);
+      }
+    }
+    // ia-top, ia-bot, ib-top, ib-bot
+    skirtIdx.push(base, base + 2, base + 3, base, base + 3, base + 1);
+  };
+  for (let i = 0; i < n; i++) {
+    edge(i, i + 1, 0, -1);
+    edge(n * side + i, n * side + i + 1, 0, 1);
+    edge(i * side, (i + 1) * side, -1, 0);
+    edge(i * side + n, (i + 1) * side + n, 1, 0);
+  }
+
+  const allPos = new Float32Array(pos.length + skirtPos.length);
+  allPos.set(pos);
+  allPos.set(skirtPos, pos.length);
+  const allCol = new Float32Array(col.length + skirtCol.length);
+  allCol.set(col);
+  allCol.set(skirtCol, col.length);
+  const allNrm = new Float32Array(nrm.array.length + skirtNrm.length);
+  allNrm.set(nrm.array as Float32Array);
+  allNrm.set(skirtNrm, nrm.array.length);
+  const allSurf = new Uint8Array(surf.length + skirtSurf.length);
+  allSurf.set(surf);
+  allSurf.set(skirtSurf, surf.length);
+  const allSn = new Int8Array(snrm.length + (skirtNrm.length / 3) * 3);
+  allSn.set(snrm);
+  for (let i = 0; i < skirtNrm.length; i++) allSn[snrm.length + i] = Math.round(skirtNrm[i] * 127);
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.BufferAttribute(allPos, 3));
+  out.setAttribute("color", new THREE.BufferAttribute(allCol, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(allNrm, 3));
+  out.setAttribute("surf", new THREE.BufferAttribute(allSurf, 4, true));
+  out.setAttribute("snrm", new THREE.BufferAttribute(allSn, 3, true));
+  out.setIndex([...index, ...skirtIdx.map((v) => v)]);
+  out.computeBoundingSphere();
+  out.computeBoundingBox();
+  g.dispose();
+  return out;
 }
