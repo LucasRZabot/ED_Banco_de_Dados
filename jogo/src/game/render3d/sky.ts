@@ -8,7 +8,7 @@ const SPAN = 1800;
 /** Direction towards the sun; the directional light and its shadows use the same one. */
 export const SUN_DIR = new THREE.Vector3(0.52, 0.62, 0.36).normalize();
 
-/** Gradient dome (horizon follows the biome fog colour), sun glow, low-poly sun and drifting flat-shaded clouds. */
+/** Gradient dome. The horizon follows the biome fog, including the blue-green haze of the Floresta Sussurrante. Sun glow, low-poly sun and drifting clouds. */
 export class Sky {
   readonly group = new THREE.Group();
   /** Shared with the fog so distant terrain melts into the horizon. */

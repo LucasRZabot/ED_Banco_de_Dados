@@ -1,6 +1,7 @@
 import { ArrowUp, MessageCircle, Package, ShoppingBag, Sparkles, Swords } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { Action } from "../../game/core/input";
+import { detectMobile } from "../../game/core/mobile";
 import { useGame, useSnapshot } from "../useGame";
 
 function Joystick() {
@@ -196,6 +197,7 @@ function ActionButton({
 export function TouchControls() {
   const s = useSnapshot();
   const compact = typeof window !== "undefined" && Math.min(window.innerWidth, window.innerHeight) < 500;
+  if (!detectMobile()) return null;
   const k = compact ? 0.85 : 1;
   const interactIcon =
     s.interaction?.kind === "merchant" ? <ShoppingBag size={22} /> : s.interaction?.kind === "loot" ? <Package size={22} /> : <MessageCircle size={22} />;

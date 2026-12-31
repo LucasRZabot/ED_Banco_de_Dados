@@ -7,6 +7,8 @@ import type { Game } from "../Game";
 import { RARITY_INFO, type Rarity } from "../loot/items";
 import { MONSTER_LOOKS } from "../render/monsters";
 import { biomeAt, heightAt } from "../world/terrain";
+import { CHUNK, getChunkProps, structures, type Prop } from "../world/props";
+import { detectMobile } from "../core/mobile";
 import type { BiomeId } from "../world/biomes";
 import { buildDragon, buildGolem, DRAGON_LOOKS, buildSlime, buildWolf } from "./creatures";
 import { IDLE_POSE, swapInModel, weaponModel, type Figure, type FigurePose } from "./figure";
@@ -49,7 +51,7 @@ const atmos = (fog: string, hemiSky: string, hemiGround: string, sun: string): A
 const ATMOSPHERE: Record<BiomeId, Atmosphere> = {
   vila: atmos("#d2ebf4", "#e8f4ff", "#9ccb6c", "#fff0d0"),
   planicies: atmos(FOG, "#e4f2ff", "#92c466", "#fff1d2"),
-  floresta: atmos("#bcdcc6", "#dcefe6", "#5f9e4a", "#fbeec8"),
+  floresta: atmos("#7eb8b4", "#d5eef0", "#4f8f62", "#f4f0d8"),
   ruinas: atmos("#e8dcc2", "#f3ead8", "#b3a173", "#ffe6c0"),
   montanhas: atmos("#dde8f3", "#eef6ff", "#a9b6c6", "#fff6e8"),
 };
@@ -98,12 +100,77 @@ export function detectSoftwareRenderer(): boolean {
   }
 }
 
-export function detectMobile(): boolean {
-  if (typeof window === "undefined") return false;
-  const q = new URLSearchParams(window.location.search);
-  if (q.get("mobile") === "1") return true;
-  if (q.get("mobile") === "0") return false;
-  return window.matchMedia?.("(pointer: coarse)").matches || (navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 900);
+export { detectMobile } from "../core/mobile";
+
+/** Blocking volume of a prop. Grass and flowers stay out of the camera test. */
+function propVolume(p: Prop, hit: (x: number, z: number, r: number, y0: number, y1: number) => void) {
+  const s = p.s;
+  switch (p.kind) {
+    case "oak":
+      hit(p.x, p.z, 1.85 * s, p.y + 1.2, p.y + 4.8 * s);
+      break;
+    case "pine":
+      hit(p.x, p.z, 1.7 * s, p.y + 0.8, p.y + 6.1 * s);
+      break;
+    case "rock":
+      hit(p.x, p.z, 0.95 * s + 0.25, p.y, p.y + 1.35 * s);
+      break;
+    case "column":
+      hit(p.x, p.z, 0.75 * s + 0.2, p.y, p.y + 4.2 * s);
+      break;
+    case "wall":
+      hit(p.x, p.z, 1.7 * s + 0.2, p.y, p.y + 2.5 * s);
+      break;
+    case "barrel":
+    case "crate":
+      hit(p.x, p.z, 0.55 * s + 0.2, p.y, p.y + 1.15 * s);
+      break;
+    case "bush":
+      hit(p.x, p.z, 0.7 * s, p.y, p.y + 1.05 * s);
+      break;
+    case "grass":
+    case "flower":
+      break;
+  }
+}
+
+/**
+ * Camera-arm fraction that keeps the segment from the player toward the camera outside a vertical cylinder.
+ * The xz hit and the height slab are clipped together, so a ray that enters the trunk below the crown still counts
+ * once it rises into the canopy. Returns null when the segment misses. A graze beside the player is ignored.
+ */
+function segmentCylinder(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, cx: number, cz: number, r: number, y0: number, y1: number): number | null {
+  let tEnter = 0;
+  let tExit = 1;
+  const fx = ox - cx;
+  const fz = oz - cz;
+  const a = dx * dx + dz * dz;
+  if (a < 1e-8) {
+    if (fx * fx + fz * fz > r * r) return null;
+  } else {
+    const b = 2 * (fx * dx + fz * dz);
+    const c = fx * fx + fz * fz - r * r;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return null;
+    const root = Math.sqrt(disc);
+    const inv = 1 / (2 * a);
+    tEnter = Math.max(tEnter, (-b - root) * inv);
+    tExit = Math.min(tExit, (-b + root) * inv);
+    if (tEnter > tExit) return null;
+  }
+  if (Math.abs(dy) < 1e-8) {
+    if (oy < y0 || oy > y1) return null;
+  } else {
+    const ta = (y0 - oy) / dy;
+    const tb = (y1 - oy) / dy;
+    tEnter = Math.max(tEnter, Math.min(ta, tb));
+    tExit = Math.min(tExit, Math.max(ta, tb));
+    if (tEnter > tExit) return null;
+  }
+  if (tExit <= 0.08) return null;
+  // Standing under a crown: if the camera is still inside, collapse; otherwise sit just past the exit.
+  if (tEnter <= 0.08) return tExit >= 1 ? 0.16 : Math.min(1, tExit + 0.04);
+  return Math.max(0.16, tEnter - 0.06);
 }
 
 /** Three.js presentation layer. It only reads the Game simulation; it never mutates it. */
@@ -118,6 +185,8 @@ export class Scene3D {
   private hemi = new THREE.HemisphereLight("#e4f2ff", "#92c466", 1.2);
   private camPos = new THREE.Vector3();
   private camInit = false;
+  /** 0..1 of the spring arm left after trees and props; eased so the pull-in does not snap. */
+  private camArm = 1;
   private mobile: boolean;
   private software: boolean;
   private pixelRatio = 1;
@@ -666,7 +735,7 @@ export class Scene3D {
     const dz = -fz * cp * dist;
     const dy = Math.sin(pitch) * dist + 0.4;
 
-    // Pull the camera in when terrain would block the view.
+    // Pull the camera in when terrain, a tree canopy or a prop collider sits between it and the player.
     let k = 1;
     for (let i = 1; i <= 8; i++) {
       const s = i / 8;
@@ -678,7 +747,11 @@ export class Scene3D {
         break;
       }
     }
-    const desired = this.v.set(tx + dx * k, ty + dy * k, tz + dz * k);
+    k = Math.min(k, this.cameraClearance(tx, ty, tz, dx, dy, dz));
+    const armRate = k < this.camArm ? 16 : 5;
+    this.camArm += (k - this.camArm) * damp(armRate, dt);
+    if (Math.abs(k - this.camArm) < 0.01) this.camArm = k;
+    const desired = this.v.set(tx + dx * this.camArm, ty + dy * this.camArm, tz + dz * this.camArm);
     const gy = Math.max(heightAt(desired.x, desired.z), 0) + 0.7;
     if (desired.y < gy) desired.y = gy;
     if (!this.camInit) {
@@ -692,6 +765,29 @@ export class Scene3D {
     this.camera.position.set(this.camPos.x + (Math.random() - 0.5) * shake, this.camPos.y + (Math.random() - 0.5) * shake, this.camPos.z);
     this.camera.lookAt(tx, ty + 0.1, tz);
     this.camera.updateMatrixWorld();
+  }
+
+  /**
+   * Fraction of the camera arm that stays clear of nearby trees and props.
+   * Trees are tested as canopy cylinders, wider than the trunk, because the crown is what covers the lens.
+   * Only the chunks around the player are scanned, so the cost stays flat on a phone.
+   */
+  private cameraClearance(tx: number, ty: number, tz: number, dx: number, dy: number, dz: number): number {
+    let best = 1;
+    const hit = (x: number, z: number, r: number, y0: number, y1: number) => {
+      const t = segmentCylinder(tx, ty, tz, dx, dy, dz, x, z, r, y0, y1);
+      if (t !== null && t < best) best = t;
+    };
+    const cx = Math.floor(tx / CHUNK);
+    const cz = Math.floor(tz / CHUNK);
+    for (let iz = -1; iz <= 1; iz++) {
+      for (let ix = -1; ix <= 1; ix++) {
+        const chunk = getChunkProps(cx + ix, cz + iz);
+        for (const p of chunk.props) propVolume(p, hit);
+      }
+    }
+    for (const c of structures().colliders) hit(c.x, c.z, c.r + 0.4, heightAt(c.x, c.z), heightAt(c.x, c.z) + 5.5);
+    return Math.max(0.16, best);
   }
 
   // ------------------------------------------------------------------ frame

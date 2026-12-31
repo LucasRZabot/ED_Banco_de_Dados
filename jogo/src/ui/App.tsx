@@ -6,6 +6,7 @@ import { TouchControls } from "./hud/TouchControls";
 import type { PanelId } from "./panels/types";
 import { QuestBanner } from "./QuestBanner";
 import { GameContext, useGame, useSnapshot } from "./useGame";
+import { detectMobile } from "../game/core/mobile";
 
 const GameCanvas = lazy(() => import("./GameCanvas").then((m) => ({ default: m.GameCanvas })));
 const InventoryPanel = lazy(() => import("./panels/InventoryPanel").then((m) => ({ default: m.InventoryPanel })));
@@ -51,7 +52,7 @@ function Screens() {
   return (
     <>
       <Hud open={setPanel} />
-      {!panel && !s.dead && <TouchControls />}
+      {detectMobile() && !panel && !s.dead && <TouchControls />}
       {!panel && <QuestBanner />}
       <Suspense fallback={null}>
         {panel === "profile" && <ProfilePanel onClose={close} />}
