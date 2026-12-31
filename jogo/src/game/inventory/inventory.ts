@@ -87,4 +87,4 @@ export class Inventory {
 }
 
 export const sellPrice = (item: Item) => Math.max(1, Math.round(item.value * 0.6));
-export const POTION_PRICE = 40;
+export { POTION_PRICE } from "../balance";

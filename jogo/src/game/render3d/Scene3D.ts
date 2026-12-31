@@ -8,7 +8,7 @@ import { RARITY_INFO } from "../loot/items";
 import { MONSTER_LOOKS } from "../render/monsters";
 import { biomeAt, heightAt } from "../world/terrain";
 import type { BiomeId } from "../world/biomes";
-import { buildDragon, buildGolem, buildSlime, buildWolf } from "./creatures";
+import { buildDragon, buildGolem, DRAGON_LOOKS, buildSlime, buildWolf } from "./creatures";
 import { IDLE_POSE, type Figure, type FigurePose } from "./figure";
 import { buildHumanoid } from "./humanoid";
 import { Overlay } from "./overlay";
@@ -307,7 +307,9 @@ export class Scene3D {
       case "golem":
         return buildGolem();
       case "dragao":
-        return buildDragon();
+      case "dragaoNevado":
+      case "dragaoRubro":
+        return buildDragon(DRAGON_LOOKS[m.def.kind]);
       default:
         return buildHumanoid(MONSTER_LOOKS[m.def.kind], "#ff8a5a");
     }

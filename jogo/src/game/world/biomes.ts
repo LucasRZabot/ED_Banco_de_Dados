@@ -90,6 +90,8 @@ const LEVEL_CURVE: [number, number][] = [
   [620, 12],
   [950, 18],
   [1400, 25],
+  [2200, 32],
+  [3200, 38],
 ];
 
 export function levelAtDistance(d: number): number {
@@ -99,7 +101,7 @@ export function levelAtDistance(d: number): number {
     const [d0, l0] = LEVEL_CURVE[i - 1];
     if (d <= d1) return Math.round(l0 + ((l1 - l0) * (d - d0)) / (d1 - d0));
   }
-  return 25;
+  return LEVEL_CURVE[LEVEL_CURVE.length - 1][1];
 }
 
 export interface Waypoint {

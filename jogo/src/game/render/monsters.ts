@@ -123,6 +123,8 @@ export function drawMonster(ctx: CanvasRenderingContext2D, m: MonsterLike, t: nu
         drawGolem(ctx, m, t);
         break;
       case "dragao":
+      case "dragaoNevado":
+      case "dragaoRubro":
         ctx.scale(m.facing, 1);
         drawDragon(ctx, m, t);
         break;

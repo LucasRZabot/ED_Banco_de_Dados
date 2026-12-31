@@ -288,14 +288,30 @@ function wingGeometry() {
 }
 let wingGeo: THREE.BufferGeometry | null = null;
 
-export function buildDragon(): Figure {
+export interface DragonLook {
+  scale: number;
+  body: string;
+  dark: string;
+  belly: string;
+  membrane: string;
+  eye: string;
+  horn: string;
+}
+
+export const DRAGON_LOOKS: Record<string, DragonLook> = {
+  dragao: { scale: 1.35, body: "#b83a2e", dark: "#7a241d", belly: "#e8bd62", membrane: "#8c2a22", eye: "#ffe14d", horn: "#e8dcc0" },
+  dragaoNevado: { scale: 1.05, body: "#cfe3f2", dark: "#5d7f9e", belly: "#f4f8fc", membrane: "#7fa8cc", eye: "#ff8a2f", horn: "#3c4f66" },
+  dragaoRubro: { scale: 1.0, body: "#8e3a5e", dark: "#3e1a33", belly: "#e89a5a", membrane: "#5e2244", eye: "#ffe14d", horn: "#e8dcc0" },
+};
+
+export function buildDragon(look: DragonLook = DRAGON_LOOKS.dragao): Figure {
   const bag = new MaterialBag();
   const root = group();
-  const scale = 1.35;
-  const red = bag.mat("#b83a2e");
-  const dark = bag.mat("#7a241d");
-  const belly = bag.mat("#e8bd62");
-  const membrane = bag.mat("#8c2a22", { side: THREE.DoubleSide });
+  const scale = look.scale;
+  const red = bag.mat(look.body);
+  const dark = bag.mat(look.dark);
+  const belly = bag.mat(look.belly);
+  const membrane = bag.mat(look.membrane, { side: THREE.DoubleSide });
   const body = group(0, 1.9, 0);
   root.add(body);
   const torso = mesh(G.sphere(0.95, 12, 9), red, 0, 0, 0);
@@ -322,8 +338,8 @@ export function buildDragon(): Figure {
   const jaw = mesh(G.box(0.5, 0.12, 0.8), dark, 0, -0.35, 0.6);
   head.add(jaw);
   for (const s of [-1, 1]) {
-    head.add(mesh(G.sphere(0.09, 6, 5), bag.glow("#ffe14d"), s * 0.28, 0.15, 0.35));
-    const horn = mesh(G.cone(0.1, 0.7, 5), bag.mat("#e8dcc0"), s * 0.28, 0.5, -0.25);
+    head.add(mesh(G.sphere(0.09, 6, 5), bag.glow(look.eye), s * 0.28, 0.15, 0.35));
+    const horn = mesh(G.cone(0.1, 0.7, 5), bag.mat(look.horn), s * 0.28, 0.5, -0.25);
     horn.rotation.x = -0.9;
     horn.rotation.z = -s * 0.25;
     head.add(horn);
@@ -381,8 +397,16 @@ export function buildDragon(): Figure {
       body.position.y = 1.9 + Math.sin(p.t * 3.2) * 0.1;
       body.rotation.x = p.state === "dive" ? 0.55 : 0.05 + Math.sin(p.t * 3.2) * 0.03;
       legs.forEach((l, i) => (l.rotation.x = 0.5 + Math.sin(p.t * 3 + i) * 0.1));
-      jaw.rotation.x = p.attack >= 0 || p.state === "windup" ? 0.4 : 0;
-      neck.rotation.x = -0.15;
+      const breathing = p.state === "breath";
+      jaw.rotation.x = breathing ? 0.6 : p.attack >= 0 || p.state === "windup" ? 0.4 : 0;
+      neck.rotation.x = breathing ? 0.25 : -0.15;
+      if (p.state === "land") {
+        wings[0].rotation.z = -0.9 + flap * 0.15;
+        wings[1].rotation.z = 0.9 - flap * 0.15;
+        body.rotation.x = -0.1;
+        body.position.y = 0.7;
+        legs.forEach((l) => (l.rotation.x = 0));
+      }
       const k = clamp01(p.dead);
       if (k > 0) {
         body.rotation.z = k * 1.2;
