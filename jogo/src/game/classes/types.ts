@@ -54,6 +54,16 @@ export interface AttackSpec {
   projectile?: ProjectileSpec;
 }
 
+/** Active class skill bound to keys 1 / 2 and the two HUD buttons. */
+export interface SkillDef {
+  id: string;
+  name: string;
+  cooldown: number;
+  manaCost: number;
+  staminaCost: number;
+  description: string;
+}
+
 export interface ClassDef {
   id: string;
   name: string;
@@ -63,6 +73,8 @@ export interface ClassDef {
   selectable: boolean;
   baseAttributes: Attributes;
   attack: AttackSpec;
+  /** Two active skills. Villager uses inert placeholders so every class shares the same shape. */
+  skills: [SkillDef, SkillDef];
   appearance: Appearance;
   usesMana: boolean;
   perks: {

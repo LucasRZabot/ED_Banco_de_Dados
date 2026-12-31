@@ -4,7 +4,8 @@ import { getClass } from "../../game/classes/registry";
 import { formatMoney } from "../../game/loot/items";
 import { POINTS_PER_LEVEL, pointsLabel } from "../../game/stats/attributes";
 import { Portrait, MonsterIcon } from "../art";
-import { useSnapshot } from "../useGame";
+import { detectMobile } from "../../game/core/mobile";
+import { useGame, useSnapshot } from "../useGame";
 import type { PanelId } from "../panels/types";
 import { Minimap } from "./Minimap";
 
@@ -45,12 +46,14 @@ function MenuButton({ onClick, children, badge, label, testId }: { onClick: () =
 }
 
 export function Hud({ open }: { open: (p: PanelId) => void }) {
+  const game = useGame();
   const s = useSnapshot();
   const cls = getClass(s.classId);
   const q = s.tracked;
   const [biomeBanner, setBiomeBanner] = useState<string | null>(null);
   const lastBiome = useRef(s.biome);
   const finePointer = typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
+  const mobile = detectMobile();
 
   useEffect(() => {
     if (lastBiome.current === s.biome) return;
@@ -83,6 +86,9 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
           <Bar value={s.stamina} max={s.maxStamina} color="linear-gradient(90deg,#ffc93c,#c6f05a)" label="EST" height={9} showText={false} />
           {s.usesMana && <Bar value={s.mana} max={s.maxMana} color="linear-gradient(90deg,#3d8bff,#7fd4ff)" label="MP" height={9} showText={false} />}
           <Bar value={s.xp} max={s.xpNext} color="linear-gradient(90deg,#a46bff,#e0a6ff)" height={5} showText={false} />
+          <div className="text-[10px] font-black leading-none text-white text-outline">
+            Nv {s.level} • E{s.prestige}
+          </div>
         </div>
       </div>
 
@@ -180,9 +186,47 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
         </div>
       )}
 
+      {s.canPrestige && (
+        <button
+          data-testid="prestige-banner"
+          onClick={() => open("profile")}
+          className="glass pointer-events-auto absolute left-1/2 top-[18%] -translate-x-1/2 rounded-2xl px-4 py-2 text-center"
+        >
+          <div className="text-sm font-black text-amber-200 text-outline">NÍVEL 500 — PRESTÍGIO DISPONÍVEL</div>
+          <div className="text-[11px] font-bold text-white text-outline">Abra o Perfil para avançar de estágio</div>
+        </button>
+      )}
+
+      {s.classId !== "aldeao" && !mobile && (
+        <div className="pointer-events-auto absolute bottom-10 left-1/2 flex -translate-x-1/2 gap-2" data-testid="skill-bar">
+          {s.skills.map((sk, i) => (
+            <button
+              key={sk.name}
+              data-testid={`skill-${i + 1}`}
+              onClick={() => {
+                const action = i === 0 ? "skill1" : "skill2";
+                game.input.press(action, "hud");
+                game.input.release(action, "hud");
+              }}
+              className="relative flex h-14 w-14 flex-col items-center justify-center overflow-hidden rounded-2xl text-white glass"
+              title={`${sk.name} (${i + 1})`}
+            >
+              {sk.cd > 0 && (
+                <span
+                  className="pointer-events-none absolute inset-0"
+                  style={{ background: `conic-gradient(rgba(15,25,45,0.55) ${sk.cd * 360}deg, transparent 0deg)` }}
+                />
+              )}
+              <span className="relative text-[10px] font-black">{i + 1}</span>
+              <span className="relative max-w-[52px] truncate px-0.5 text-[8px] font-bold leading-tight">{sk.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {finePointer && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/30 px-3 py-1 text-[11px] font-bold text-white/90 backdrop-blur-sm">
-          W/S ou ↑/↓ andar · A/D ou ←/→ girar · Clique na tela p/ girar câmera (Esc solta) · Espaço pular · J/Clique atacar · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
+          W/S ou ↑/↓ andar · A/D ou ←/→ girar · Clique na tela p/ girar câmera (Esc solta) · Espaço pular · J/Clique atacar · 1/2 habilidades · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
         </div>
       )}
     </div>

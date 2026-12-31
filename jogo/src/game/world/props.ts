@@ -134,7 +134,7 @@ function generate(cx: number, cz: number): ChunkProps {
     }
   };
 
-  const near = Math.hypot(x0 + CHUNK / 2, z0 + CHUNK / 2) < 1500;
+  const near = Math.hypot(x0 + CHUNK / 2, z0 + CHUNK / 2) < 2200;
   if (!near) return { props, colliders };
 
   const add = (kind: PropKind, x: number, y: number, z: number, s: number, collide = 0) => {

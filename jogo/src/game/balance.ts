@@ -108,3 +108,72 @@ export const ELITE_POTION_CHANCE = 0.6;
 export const ELITE_LEVEL_BONUS = 6;
 /** Merchant potion price in coins (was 40). */
 export const POTION_PRICE = 55;
+
+// ------------------------------------------------------------------ prestige, respec, monster scaling
+
+/** Character level cap. Prestige is offered only at this level. */
+export const MAX_LEVEL = 500;
+
+/**
+ * Permanent bonus per extra stage (prestige 2, 3, …):
+ * +25% max HP and +25% damage, plus +10% XP. Stage 1 has no bonus.
+ */
+export const PRESTIGE_HP_BONUS = 0.25;
+export const PRESTIGE_DMG_BONUS = 0.25;
+export const PRESTIGE_XP_BONUS = 0.1;
+/** Extra unspent attribute points granted when advancing a stage. */
+export const PRESTIGE_ATTR_POINTS = 5;
+
+/** Respec coin cost: base + per allocated point + per character level + per extra stage. */
+export const RESPEC_BASE = 40;
+export const RESPEC_PER_POINT = 12;
+export const RESPEC_PER_LEVEL = 4;
+export const RESPEC_PER_STAGE = 60;
+
+export function respecCost(allocatedPoints: number, level: number, prestige: number): number {
+  return RESPEC_BASE + allocatedPoints * RESPEC_PER_POINT + level * RESPEC_PER_LEVEL + Math.max(0, prestige - 1) * RESPEC_PER_STAGE;
+}
+
+export function prestigeHpMult(prestige: number): number {
+  return 1 + Math.max(0, prestige - 1) * PRESTIGE_HP_BONUS;
+}
+
+export function prestigeDmgMult(prestige: number): number {
+  return 1 + Math.max(0, prestige - 1) * PRESTIGE_DMG_BONUS;
+}
+
+export function prestigeXpMult(prestige: number): number {
+  return 1 + Math.max(0, prestige - 1) * PRESTIGE_XP_BONUS;
+}
+
+/** Hard cap on HP/damage multiplier applied to scaled common spawns. */
+export const MONSTER_SCALE_CAP = 10;
+/** Each extra stage counts as this many character levels of threat. */
+export const PRESTIGE_LEVEL_EQUIV = 40;
+
+/**
+ * Power of a scaled common spawn, capped at 10×.
+ * `1 + (prestige - 1) * 1.5 + max(0, playerLevel - 20) * 0.012`
+ */
+export function monsterPowerScale(playerLevel: number, prestige: number): number {
+  const prestigeTerm = Math.max(0, prestige - 1) * 1.5;
+  const levelTerm = Math.max(0, playerLevel - 20) * 0.012;
+  return Math.min(MONSTER_SCALE_CAP, 1 + prestigeTerm + levelTerm);
+}
+
+/** Threat used to decide how often far spawns scale. */
+export function playerThreat(playerLevel: number, prestige: number): number {
+  return playerLevel + Math.max(0, prestige - 1) * PRESTIGE_LEVEL_EQUIV;
+}
+
+/**
+ * Chance that a common spawn is scaled. Zero inside the calm ring so starter
+ * monsters stay intact; grows with distance and player threat. Never 1, so
+ * low-level monsters remain in the same area.
+ */
+export function scaledSpawnChance(dist: number, playerLevel: number, prestige: number): number {
+  if (dist < CALM_RADIUS) return 0;
+  const distT = ramp(dist, CALM_RADIUS, DENSITY_FAR_DIST);
+  const powerT = Math.min(1, Math.max(0, (playerThreat(playerLevel, prestige) - 18) / 220));
+  return Math.min(0.82, distT * (0.12 + 0.7 * powerT));
+}

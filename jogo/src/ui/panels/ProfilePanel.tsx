@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { getClass } from "../../game/classes/registry";
-import { ATTR_BAR_MAX, ATTR_INFO, ATTRIBUTES, POINTS_PER_LEVEL } from "../../game/stats/attributes";
+import { formatMoney } from "../../game/loot/items";
+import { ATTR_BAR_MAX, ATTR_INFO, ATTRIBUTES, MAX_LEVEL, POINTS_PER_LEVEL } from "../../game/stats/attributes";
 import { Portrait } from "../art";
 import { useGame, useSnapshot } from "../useGame";
 import { Panel } from "./Panel";
@@ -26,7 +27,9 @@ export function ProfilePanel({ onClose }: { onClose: () => void }) {
           </div>
           <div className="text-center">
             <div className="text-xl font-black text-white text-outline">{cls.title}</div>
-            <div className="text-sm font-bold text-white/90 text-outline">Nível {s.level}</div>
+            <div className="text-sm font-bold text-white/90 text-outline">
+              Nível {s.level}/{MAX_LEVEL} · Estágio E{s.prestige}
+            </div>
           </div>
           <div className="w-full">
             <div className="h-2 overflow-hidden rounded-full bg-white/30">
@@ -86,6 +89,24 @@ export function ProfilePanel({ onClose }: { onClose: () => void }) {
                 <div className="text-sm font-black text-white text-outline">{v}</div>
               </div>
             ))}
+          </div>
+          <div className="mt-3 flex flex-col gap-2">
+            <button
+              data-testid="btn-respec"
+              onClick={() => game.respecAttributes()}
+              className="rounded-full bg-white/20 px-4 py-2 text-sm font-black text-white ring-1 ring-white/60 active:scale-95"
+            >
+              Resetar Atributos ({formatMoney(s.respecCost)})
+            </button>
+            {s.canPrestige && (
+              <button
+                data-testid="btn-prestige"
+                onClick={() => game.advancePrestige()}
+                className="pill-blue px-4 py-2 text-sm tracking-wide active:scale-95"
+              >
+                PRESTÍGIO / AVANÇAR ESTÁGIO
+              </button>
+            )}
           </div>
         </div>
       </div>

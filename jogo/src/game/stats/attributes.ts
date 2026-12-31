@@ -15,6 +15,7 @@ export const ATTR_INFO: Record<AttrKey, { label: string; desc: string }> = {
 /** Soft cap used only for drawing attribute bars. */
 export const ATTR_BAR_MAX = 25;
 export const POINTS_PER_LEVEL = 1;
+export { MAX_LEVEL } from "../balance";
 
 export const pointsLabel = (n: number) => `+${n} ponto${n === 1 ? "" : "s"} de atributo`;
 

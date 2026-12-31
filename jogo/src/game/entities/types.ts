@@ -52,7 +52,9 @@ export interface Monster extends Body3 {
 export interface Projectile {
   id: string;
   owner: "player" | "enemy";
-  kind: "arrow" | "orb" | "fire";
+  kind: "arrow" | "orb" | "fire" | "fireball";
+  /** Fireball splash radius in metres; unused by other kinds. */
+  splash?: number;
   x: number;
   y: number;
   z: number;

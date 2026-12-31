@@ -211,7 +211,7 @@ export function TouchControls() {
       </div>
       <div
         className="pointer-events-auto absolute"
-        style={{ right: `max(12px, env(safe-area-inset-right))`, bottom: `max(12px, env(safe-area-inset-bottom))`, width: 250 * k, height: 230 * k }}
+        style={{ right: `max(12px, env(safe-area-inset-right))`, bottom: `max(12px, env(safe-area-inset-bottom))`, width: 250 * k, height: 280 * k }}
       >
         <ActionButton testId="btn-attack" action="attack" size={88 * k} label="Atacar" style={{ right: 8 * k, bottom: 8 * k }}>
           {attackIcon}
@@ -248,6 +248,32 @@ export function TouchControls() {
           </svg>
           <span className="absolute -right-3 -top-3 rounded-full bg-rose-500 px-1.5 text-[11px] font-black ring-2 ring-white">x{s.potions}</span>
         </ActionButton>
+        {s.classId !== "aldeao" && (
+          <>
+            <ActionButton
+              testId="btn-skill-1"
+              action="skill1"
+              size={52 * k}
+              label={s.skills[0].name}
+              cooldown={s.skills[0].cd}
+              style={{ right: 168 * k, bottom: 8 * k }}
+            >
+              <span className="text-[11px] font-black">1</span>
+              <span className="max-w-[46px] truncate text-[8px] font-extrabold">{s.skills[0].name}</span>
+            </ActionButton>
+            <ActionButton
+              testId="btn-skill-2"
+              action="skill2"
+              size={52 * k}
+              label={s.skills[1].name}
+              cooldown={s.skills[1].cd}
+              style={{ right: 168 * k, bottom: 64 * k }}
+            >
+              <span className="text-[11px] font-black">2</span>
+              <span className="max-w-[46px] truncate text-[8px] font-extrabold">{s.skills[1].name}</span>
+            </ActionButton>
+          </>
+        )}
         {s.interaction && (
           <ActionButton
             testId="btn-interact"
@@ -255,7 +281,7 @@ export function TouchControls() {
             size={62 * k}
             label={s.interaction.label}
             highlight
-            style={{ right: 168 * k, bottom: 92 * k }}
+            style={{ right: 168 * k, bottom: 128 * k }}
           >
             <span className="animate-wobble">{interactIcon}</span>
             <span className="text-[9px] font-extrabold">{s.interaction.label.toUpperCase()}</span>
