@@ -375,11 +375,14 @@ export class Game {
 
   /**
    * Camera stays attached behind the player: it trails player.yaw (plus any manual look offset) with a short
-   * exponential lag, and the manual offset recenters once the player walks and stops dragging.
+   * exponential lag. Drag/touch look recenters once the player walks and stops looking; pointer-lock look keeps the offset.
    */
   private followPlayer(dt: number) {
     this.lookHoldT = Math.max(0, this.lookHoldT - dt);
-    if (this.moveIntent && this.lookHoldT <= 0) this.camLookYaw *= 1 - damp(CAM_RECENTER, dt);
+    // Pointer-lock mouse look should keep the aimed offset; recenter only for drag/touch look.
+    if (this.moveIntent && this.lookHoldT <= 0 && !this.input.pointerLocked) {
+      this.camLookYaw *= 1 - damp(CAM_RECENTER, dt);
+    }
     const target = this.player.yaw + this.camLookYaw;
     this.camYaw += angleDelta(this.camYaw, target) * damp(CAM_FOLLOW, dt);
   }

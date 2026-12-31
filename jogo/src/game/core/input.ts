@@ -43,6 +43,8 @@ export class Input {
   lookDX = 0;
   lookDY = 0;
   zoom = 0;
+  /** True while the game canvas owns pointer lock (desktop mouse look). */
+  pointerLocked = false;
   private keys = new Set<string>();
   private held = new Set<Action>();
   private sources = new Map<Action, Set<string>>();
