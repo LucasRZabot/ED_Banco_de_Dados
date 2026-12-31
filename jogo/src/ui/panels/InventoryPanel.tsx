@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Inventory } from "../../game/inventory/inventory";
+import { Inventory, type EquipSlot } from "../../game/inventory/inventory";
+import { abilityFor } from "../../game/loot/abilities";
 import { formatMoney, RARITY_INFO, type Item } from "../../game/loot/items";
 import { PotionIcon } from "../art";
 import { useGame, useSnapshot } from "../useGame";
@@ -15,6 +16,11 @@ export function InventoryPanel({ onClose }: { onClose: () => void }) {
   const selected: Item | undefined = s.items.find((i) => i.uid === sel) ?? Object.values(s.equipped).find((i) => i?.uid === sel);
   const isEquipped = !!selected && Object.values(s.equipped).some((i) => i?.uid === selected.uid);
   const canEquip = selected ? game.canEquip(selected) : false;
+  const selectedAbility = selected ? abilityFor(selected) : null;
+  const equippedSlot = selected
+    ? ((Object.keys(s.equipped) as EquipSlot[]).find((slot) => s.equipped[slot]?.uid === selected.uid) ?? null)
+    : null;
+  const skillSnap = equippedSlot ? s.itemSkills[equippedSlot] : null;
 
   return (
     <Panel title="INVENTÁRIO" onClose={onClose} wide testId="panel-inventory">
@@ -67,9 +73,32 @@ export function InventoryPanel({ onClose }: { onClose: () => void }) {
               </ul>
               <div className="mt-2 text-xs font-bold text-amber-100 text-outline">Valor: {formatMoney(s.sellPrices[selected.uid] ?? selected.value * 0.6)}</div>
               {selected.questTag && <div className="mt-1 text-[11px] font-bold text-emerald-200">Item de missão</div>}
+              {selectedAbility && (
+                <div className="mt-2 rounded-2xl bg-white/15 px-2 py-1.5" data-testid="item-ability">
+                  <div className="text-[11px] font-black text-amber-100 text-outline">HABILIDADE · {selectedAbility.name}</div>
+                  <div className="text-[11px] font-bold text-white/90">{selectedAbility.description}</div>
+                  <div className="text-[10px] font-bold text-white/80">
+                    Recarga {selectedAbility.cooldown}s
+                    {selectedAbility.manaCost ? ` · ${selectedAbility.manaCost} mana` : ""}
+                    {selectedAbility.staminaCost ? ` · ${selectedAbility.staminaCost} estamina` : ""}
+                  </div>
+                </div>
+              )}
               <div className="mt-auto pt-3">
                 {isEquipped ? (
-                  <div className="text-center text-xs font-black text-white/90">EQUIPADO</div>
+                  <div className="flex flex-col gap-2">
+                    <div className="text-center text-xs font-black text-white/90">EQUIPADO</div>
+                    {equippedSlot && selectedAbility && (
+                      <button
+                        data-testid="use-item-skill"
+                        className="pill-blue w-full py-2 text-sm disabled:opacity-40"
+                        disabled={!!skillSnap && skillSnap.cd > 0}
+                        onClick={() => game.useItemSkill(equippedSlot)}
+                      >
+                        USAR {selectedAbility.name.toUpperCase()}
+                      </button>
+                    )}
+                  </div>
                 ) : canEquip ? (
                   <button data-testid="equip" className="pill-blue w-full py-2 text-sm" onClick={() => game.equip(selected.uid)}>
                     EQUIPAR

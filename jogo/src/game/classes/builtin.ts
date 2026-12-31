@@ -155,7 +155,7 @@ const classes: ClassDef[] = [
     id: "mago",
     name: "Mago",
     title: "MAGO",
-    description: "Túnica azul e cajado arcano. Dispara projéteis mágicos que atravessam inimigos.",
+    description: "Túnica azul e cajado arcano. Dispara orbes que explodem em área no impacto.",
     accent: "#4aa3ff",
     selectable: true,
     usesMana: true,
@@ -205,7 +205,7 @@ const classes: ClassDef[] = [
       weaponColor: "#8ad8ff",
     },
     perks: {},
-    traits: ["Usa Mana", "Projéteis perfurantes", "Alto alcance"],
+    traits: ["Usa Mana", "Orbes em área", "Alto alcance"],
   },
   {
     id: "arqueiro",

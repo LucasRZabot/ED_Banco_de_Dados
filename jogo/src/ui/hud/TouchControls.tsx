@@ -274,6 +274,19 @@ export function TouchControls() {
             </ActionButton>
           </>
         )}
+        {s.itemSkills.weapon && (
+          <ActionButton
+            testId="btn-item-skill"
+            action="itemSkill"
+            size={52 * k}
+            label={s.itemSkills.weapon.name}
+            cooldown={s.itemSkills.weapon.cd}
+            style={{ right: 168 * k, bottom: 120 * k }}
+          >
+            <span className="text-[11px] font-black">3</span>
+            <span className="max-w-[46px] truncate text-[8px] font-extrabold">{s.itemSkills.weapon.name}</span>
+          </ActionButton>
+        )}
         {s.interaction && (
           <ActionButton
             testId="btn-interact"
@@ -281,7 +294,7 @@ export function TouchControls() {
             size={62 * k}
             label={s.interaction.label}
             highlight
-            style={{ right: 168 * k, bottom: 128 * k }}
+            style={{ right: 168 * k, bottom: (s.itemSkills.weapon ? 176 : 128) * k }}
           >
             <span className="animate-wobble">{interactIcon}</span>
             <span className="text-[9px] font-extrabold">{s.interaction.label.toUpperCase()}</span>

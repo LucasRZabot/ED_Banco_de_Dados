@@ -53,7 +53,7 @@ export interface Projectile {
   id: string;
   owner: "player" | "enemy";
   kind: "arrow" | "orb" | "fire" | "fireball";
-  /** Fireball splash radius in metres; unused by other kinds. */
+  /** Splash radius in metres (fireball, staff orb, explosive arrow). */
   splash?: number;
   x: number;
   y: number;
