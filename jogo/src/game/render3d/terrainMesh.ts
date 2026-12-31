@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { hash } from "../core/math";
 import { CHUNK } from "../world/props";
-import { getWorldSeed, heightAt, terrainColor } from "../world/terrain";
+import { getWorldSeed, heightAt, terrainColor, terrainSurface, type Surf } from "../world/terrain";
 
 const FINE_CELL = 2;
 const JITTER = 0.5;
@@ -17,6 +17,8 @@ function jitter(ix: number, iz: number, seed: number): [number, number] {
 /**
  * Builds a flat-shaded, non-indexed terrain patch. lod 0 = 16x16 cells, lod 1 = 8x8, lod 2 = 4x4.
  * Each triangle gets one colour sampled from the biome palette (slope, altitude, shore).
+ * The textured ground of Médio/Alto also reads two per-vertex attributes: `surf`, the grass / forest / dirt / rock
+ * layer weights, and `snrm`, a smoothed normal used to blend the triplanar projections without seams between facets.
  */
 export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THREE.BufferGeometry {
   const n = CELLS[lod];
@@ -28,27 +30,70 @@ export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THRE
   const fix = cx * (CHUNK / FINE_CELL);
   const fiz = cz * (CHUNK / FINE_CELL);
 
-  const stride = n + 1;
+  // The grid carries one extra ring outside the chunk so edge normals match the neighbouring chunk.
+  const stride = n + 3;
   const px = new Float32Array(stride * stride);
   const py = new Float32Array(stride * stride);
   const pz = new Float32Array(stride * stride);
-  for (let j = 0; j <= n; j++) {
-    for (let i = 0; i <= n; i++) {
+  for (let j = -1; j <= n + 1; j++) {
+    for (let i = -1; i <= n + 1; i++) {
       const [jx, jz] = jitter(fix + i * fineStep, fiz + j * fineStep, seed);
       const x = x0 + i * step + jx;
       const z = z0 + j * step + jz;
-      const k = j * stride + i;
+      const k = (j + 1) * stride + i + 1;
       px[k] = x;
       pz[k] = z;
       py[k] = heightAt(x, z);
+    }
+  }
+  const at = (i: number, j: number) => (j + 1) * stride + i + 1;
+
+  const vn = new Float32Array(stride * stride * 3);
+  const vs = new Float32Array(stride * stride * 4);
+  const s: Surf = [0, 0, 0, 0];
+  for (let j = 0; j <= n; j++) {
+    for (let i = 0; i <= n; i++) {
+      const k = at(i, j);
+      const l = at(i - 1, j), r = at(i + 1, j), d = at(i, j - 1), u = at(i, j + 1);
+      const tx = px[r] - px[l], ty = py[r] - py[l], tz = pz[r] - pz[l];
+      const bx = px[u] - px[d], by = py[u] - py[d], bz = pz[u] - pz[d];
+      let nx = bz * ty - by * tz;
+      let ny = bx * tz - bz * tx;
+      let nz = by * tx - bx * ty;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+      if (ny < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+      vn.set([nx, ny, nz], k * 3);
+      vs.set(terrainSurface(px[k], pz[k], py[k], ny, s), k * 4);
     }
   }
 
   const triCount = n * n * 2 + n * 4 * 2;
   const pos = new Float32Array(triCount * 9);
   const col = new Float32Array(triCount * 9);
+  const surf = new Uint8Array(triCount * 12);
+  const snrm = new Int8Array(triCount * 9);
   let o = 0;
   const c: [number, number, number] = [0, 0, 0];
+
+  const vertex = (k: number, y: number, r: number, g: number, b: number) => {
+    pos[o] = px[k];
+    pos[o + 1] = y;
+    pos[o + 2] = pz[k];
+    col[o] = r;
+    col[o + 1] = g;
+    col[o + 2] = b;
+    for (let q = 0; q < 3; q++) snrm[o + q] = Math.round(vn[k * 3 + q] * 127);
+    const so = (o / 3) * 4;
+    for (let q = 0; q < 4; q++) surf[so + q] = Math.round(Math.min(1, vs[k * 4 + q]) * 255);
+    o += 3;
+  };
 
   const emit = (ia: number, ib: number, id: number, shadeSeed: number) => {
     const ax = px[ia], ay = py[ia], az = pz[ia];
@@ -57,42 +102,27 @@ export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THRE
     // face normal (cross of edges); winding chosen so +y points up
     const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
     const e2x = dx - ax, e2y = dy - ay, e2z = dz - az;
-    let nx = e1y * e2z - e1z * e2y;
+    const nx = e1y * e2z - e1z * e2y;
     let ny = e1z * e2x - e1x * e2z;
-    let nz = e1x * e2y - e1y * e2x;
-    const l = Math.hypot(nx, ny, nz) || 1;
-    nx /= l;
-    ny /= l;
-    nz /= l;
-    const v0 = [ax, ay, az];
-    let v1 = [bx, by, bz];
-    let v2 = [dx, dy, dz];
+    const nz = e1x * e2y - e1y * e2x;
+    ny /= Math.hypot(nx, ny, nz) || 1;
+    let k1 = ib;
+    let k2 = id;
     if (ny < 0) {
-      [v1, v2] = [v2, v1];
+      [k1, k2] = [k2, k1];
       ny = -ny;
     }
-    const mx = (ax + bx + dx) / 3;
-    const mz = (az + bz + dz) / 3;
-    const my = (ay + by + dy) / 3;
-    terrainColor(mx, mz, my, ny, c);
+    terrainColor((ax + bx + dx) / 3, (az + bz + dz) / 3, (ay + by + dy) / 3, ny, c);
     const shade = 0.94 + hash(shadeSeed, seed + 5) * 0.1;
-    for (const v of [v0, v1, v2]) {
-      pos[o] = v[0];
-      pos[o + 1] = v[1];
-      pos[o + 2] = v[2];
-      col[o] = c[0] * shade;
-      col[o + 1] = c[1] * shade;
-      col[o + 2] = c[2] * shade;
-      o += 3;
-    }
+    for (const k of [ia, k1, k2]) vertex(k, py[k], c[0] * shade, c[1] * shade, c[2] * shade);
   };
 
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
-      const a = j * stride + i;
-      const b = a + 1;
-      const d = a + stride;
-      const e = d + 1;
+      const a = at(i, j);
+      const b = at(i + 1, j);
+      const d = at(i, j + 1);
+      const e = at(i + 1, j + 1);
       const sid = (fix + i * fineStep) * 7919 + (fiz + j * fineStep);
       if ((i + j) % 2 === 0) {
         emit(a, d, b, sid);
@@ -108,40 +138,36 @@ export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THRE
   const skirt = (ia: number, ib: number, outX: number, outZ: number) => {
     const ax = px[ia], ay = py[ia], az = pz[ia];
     const bx = px[ib], by = py[ib], bz = pz[ib];
-    const tri = (p0: number[], p1: number[], p2: number[]) => {
-      const e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-      const e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-      const nx = e1[1] * e2[2] - e1[2] * e2[1];
-      const nz = e1[0] * e2[1] - e1[1] * e2[0];
+    terrainColor((ax + bx) / 2, (az + bz) / 2, Math.max(ay, by), 1, c);
+    const r = c[0] * 0.85, g = c[1] * 0.85, b = c[2] * 0.85;
+    const drop = SKIRT[lod];
+    // Corners as [grid index, y]; the lower pair reuses the upper vertices' attributes.
+    const tri = (p0: [number, number], p1: [number, number], p2: [number, number]) => {
+      const e1x = px[p1[0]] - px[p0[0]], e1y = p1[1] - p0[1], e1z = pz[p1[0]] - pz[p0[0]];
+      const e2x = px[p2[0]] - px[p0[0]], e2y = p2[1] - p0[1], e2z = pz[p2[0]] - pz[p0[0]];
+      const nx = e1y * e2z - e1z * e2y;
+      const nz = e1x * e2y - e1y * e2x;
       let q1 = p1, q2 = p2;
       if (nx * outX + nz * outZ < 0) [q1, q2] = [p2, p1];
-      terrainColor((ax + bx) / 2, (az + bz) / 2, Math.max(ay, by), 1, c);
-      for (const v of [p0, q1, q2]) {
-        pos[o] = v[0];
-        pos[o + 1] = v[1];
-        pos[o + 2] = v[2];
-        col[o] = c[0] * 0.85;
-        col[o + 1] = c[1] * 0.85;
-        col[o + 2] = c[2] * 0.85;
-        o += 3;
-      }
+      for (const v of [p0, q1, q2]) vertex(v[0], v[1], r, g, b);
     };
-    const A = [ax, ay, az], B = [bx, by, bz];
-    const drop = SKIRT[lod];
-    const A2 = [ax, ay - drop, az], B2 = [bx, by - drop, bz];
+    const A: [number, number] = [ia, ay], B: [number, number] = [ib, by];
+    const A2: [number, number] = [ia, ay - drop], B2: [number, number] = [ib, by - drop];
     tri(A, B, B2);
     tri(A, B2, A2);
   };
   for (let i = 0; i < n; i++) {
-    skirt(i, i + 1, 0, -1);
-    skirt(n * stride + i, n * stride + i + 1, 0, 1);
-    skirt(i * stride, (i + 1) * stride, -1, 0);
-    skirt(i * stride + n, (i + 1) * stride + n, 1, 0);
+    skirt(at(i, 0), at(i + 1, 0), 0, -1);
+    skirt(at(i, n), at(i + 1, n), 0, 1);
+    skirt(at(0, i), at(0, i + 1), -1, 0);
+    skirt(at(n, i), at(n, i + 1), 1, 0);
   }
 
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos.subarray(0, o), 3));
   g.setAttribute("color", new THREE.BufferAttribute(col.subarray(0, o), 3));
+  g.setAttribute("surf", new THREE.BufferAttribute(surf.subarray(0, (o / 3) * 4), 4, true));
+  g.setAttribute("snrm", new THREE.BufferAttribute(snrm.subarray(0, o), 3, true));
   g.computeBoundingSphere();
   g.computeBoundingBox();
   return g;

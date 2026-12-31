@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { colored, merge, place } from "./geo";
 import { buildChunkGeometry } from "./terrainMesh";
+import { groundMaterial, loadGroundTextures, rockMaterial, type GroundTextures } from "./terrainPbr";
 import { Structures } from "./structures";
 import { grassMaterial, makeAlphaTexture, propMaterial, reflectiveWaterShader, terrainMaterial, treeMaterial, waterMaterial, type Surface } from "./shaders";
 import type { Reflector } from "three/examples/jsm/objects/Reflector.js";
@@ -18,7 +19,7 @@ interface Chunk {
   mesh: THREE.Mesh;
 }
 
-type Role = "tree" | "prop" | "grass" | "bush";
+type Role = "tree" | "prop" | "rock" | "grass" | "bush";
 
 /** Small foliage lives on this layer so the planar reflection (which renders layer 0 only) skips it. */
 export const DETAIL_LAYER = 1;
@@ -151,6 +152,7 @@ interface MaterialSet {
   chunk: Surface;
   tree: Surface;
   prop: Surface;
+  rock: Surface;
   grass: Surface;
   grassCard: Surface;
   bush: Surface;
@@ -174,6 +176,8 @@ export class World3D {
   private mats: MaterialSet[];
   private chunkMat: Surface;
   private level: FxTier = 0;
+  private ground: GroundTextures | null = null;
+  private groundSize = 0;
   private grassSolid: THREE.BufferGeometry[] = [];
   private grassCards: THREE.BufferGeometry[];
   private reflector: Reflector | null = null;
@@ -210,6 +214,7 @@ export class World3D {
       chunk: terrainMaterial(l),
       tree: treeMaterial(l),
       prop: propMaterial(l),
+      rock: propMaterial(l),
       grass: grassMaterial(l),
       grassCard: grassMaterial(l, 0.3, 2.3, blades),
       bush: grassMaterial(l, 0.05, 1.6),
@@ -236,9 +241,9 @@ export class World3D {
     mk("pine0", g.pine0, "tree", 900);
     mk("pine1", g.pine1, "tree", 1600);
     mk("pine2", g.pine2, "tree", 2400);
-    mk("rock0", g.rock0, "prop", 500);
-    mk("rock1", g.rock1, "prop", 800);
-    mk("rock2", g.rock2, "prop", 1200);
+    mk("rock0", g.rock0, "rock", 500);
+    mk("rock1", g.rock1, "rock", 800);
+    mk("rock2", g.rock2, "rock", 1200);
     mk("bush0", g.bush0, "bush", 600);
     mk("bush1", g.bush1, "bush", 1400);
     mk("grass0", g.grass0, "grass", 5000);
@@ -272,11 +277,41 @@ export class World3D {
     this.structures?.setShadows(tier > 0);
   }
 
-  /** Material level: 0 = Lambert with solid grass blades, 1+ = PBR with alpha-tested grass cards. */
+  /**
+   * Material level: 0 = Lambert with solid grass blades, 1+ = PBR with alpha-tested grass cards. The PBR tiers also
+   * fetch the textured ground and rock layers (512 px on Médio, 1024 px on Alto) and switch to them once decoded.
+   */
   setLevel(tier: FxTier) {
+    if (tier > 0) this.requestGround(tier === 2 ? 1024 : 512);
     const lvl = tier > 0 ? 1 : 0;
     if (lvl === this.level) return;
     this.level = lvl as FxTier;
+    this.applyMaterials();
+  }
+
+  private requestGround(size: number) {
+    if (this.groundSize >= size) return;
+    this.groundSize = size;
+    loadGroundTextures(size).then(
+      (tex) => {
+        if (this.disposed || this.groundSize !== size) return;
+        const old = this.ground ? [this.mats[1].chunk, this.mats[1].rock] : [];
+        this.ground = tex;
+        this.mats[1].chunk = groundMaterial(tex);
+        this.mats[1].rock = rockMaterial(tex);
+        this.disposables.push(this.mats[1].chunk, this.mats[1].rock);
+        if (this.level > 0) this.applyMaterials();
+        for (const m of old) m.dispose();
+      },
+      (err) => {
+        console.warn("terrain textures unavailable, keeping the flat ground", err);
+        if (this.groundSize === size) this.groundSize = 0;
+      },
+    );
+  }
+
+  private applyMaterials() {
+    const lvl = this.level;
     const mats = this.mats[lvl];
     this.chunkMat = mats.chunk;
     for (const c of this.chunks.values()) c.mesh.material = mats.chunk;
