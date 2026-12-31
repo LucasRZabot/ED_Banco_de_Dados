@@ -13,3 +13,5 @@ converte cada material em três WebP 1024 px: albedo, normal (OpenGL) e AO/rugos
 
 CC0 (https://creativecommons.org/publicdomain/zero/1.0/) não exige crédito; ele fica registrado aqui mesmo assim.
 Linha de crédito sugerida pela fonte: "<Material> from Poly Haven (polyhaven.com), CC0. Powered by Poly Haven."
+
+As skins 3D dos personagens e NPCs também vieram desse índice (packs Quaternius, CC0). A tabela está em `CREDITOS-MODELOS.md`.

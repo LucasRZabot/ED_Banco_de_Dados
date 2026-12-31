@@ -13,6 +13,7 @@ export const NPCS: Npc[] = [
     greeting: "Minhas caravanas não chegam mais. Os bandidos da floresta estão impossíveis!",
     appearance: {
       skin: "#c98a5e",
+      model: "monk",
       hair: "#7a3b1c",
       tunic: "#6b4f3a",
       tunicShade: "#543d2c",
@@ -34,6 +35,7 @@ export const NPCS: Npc[] = [
     greeting: "Ah, um aventureiro! Tenho pesquisas que precisam de... ingredientes.",
     appearance: {
       skin: SKIN,
+      model: "cleric",
       hair: "#d8d8d8",
       hat: { color: "#7a4fb8", band: "#e0c25a" },
       tunic: "#8d5cc9",
@@ -56,6 +58,7 @@ export const NPCS: Npc[] = [
     greeting: "Bem-vindo! Compro tudo que brilha e vendo o que você precisa.",
     appearance: {
       skin: "#d79a6c",
+      model: "merchant",
       hair: "#2a1d14",
       tunic: "#3f8f6b",
       tunicShade: "#2f6f52",
@@ -76,6 +79,7 @@ export const NPCS: Npc[] = [
     greeting: "Monstros não faltam por aí. Traga resultados e eu pago todo dia.",
     appearance: {
       skin: "#b97a50",
+      model: "hunter",
       hood: "#7a5a2f",
       tunic: "#8a6a3a",
       tunicShade: "#6b512c",
