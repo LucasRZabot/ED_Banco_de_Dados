@@ -6,6 +6,7 @@ import { POINTS_PER_LEVEL, pointsLabel } from "../../game/stats/attributes";
 import { Portrait, MonsterIcon } from "../art";
 import { useSnapshot } from "../useGame";
 import type { PanelId } from "../panels/types";
+import { Minimap } from "./Minimap";
 
 function Bar({ value, max, color, label, height = 12, showText = true }: { value: number; max: number; color: string; label?: string; height?: number; showText?: boolean }) {
   const pct = Math.max(0, Math.min(1, value / Math.max(1, max))) * 100;
@@ -146,6 +147,8 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
           <Settings size={19} />
         </MenuButton>
       </div>
+
+      <Minimap onOpen={() => open("map")} />
 
       {/* Toasts */}
       <div className="absolute flex flex-col gap-1" style={{ left: "max(8px, env(safe-area-inset-left))", top: 92 }}>
