@@ -12,7 +12,7 @@ import { makeRandomEquipment, makeWeapon, rollDrops, rollRarity } from "./loot/g
 import { formatMoney, RARITY_INFO, rarityAtLeast, type Item } from "./loot/items";
 import { questDef, type QuestDef } from "./quests/defs";
 import { QuestManager, type QuestSave, type QuestState } from "./quests/manager";
-import type { AttrKey, Attributes } from "./stats/attributes";
+import { addAttributes, emptyAttributes, POINTS_PER_LEVEL, pointsLabel, type AttrKey, type Attributes } from "./stats/attributes";
 import { BIOMES, levelAtDistance } from "./world/biomes";
 import { NPCS } from "./world/npcs";
 import { applyUrlSettings, loadSettings, sanitizeSettings, storeSettings, type FxToggle, type GameSettings, type QualityPref } from "./settings";
@@ -103,8 +103,10 @@ export class Game {
   mode: "select" | "playing" = "select";
   paused = false;
   time = 0;
-  /** Camera heading: forward on the ground plane is (sin yaw, cos yaw). */
+  /** Camera heading: forward on the ground plane is (sin yaw, cos yaw). Trails player.yaw + camLookYaw. */
   camYaw = Math.PI;
+  /** Temporary mouse/touch look offset from behind the player; eases back to 0 while walking. */
+  camLookYaw = 0;
   camPitch = 0.42;
   camDist = 7.5;
   shakeAmt = 0;
@@ -127,6 +129,8 @@ export class Game {
   private version = 0;
   private notifyT = 0;
   private knockT = 0;
+  private lookHoldT = 0;
+  private moveIntent = false;
   private listeners = new Set<() => void>();
   private snapshot: GameSnapshot | null = null;
 
@@ -158,8 +162,14 @@ export class Game {
     p.y = heightAt(p.x, p.z);
     p.vx = p.vy = p.vz = 0;
     p.onGround = true;
-    p.yaw = Math.atan2(-p.x, -p.z);
-    this.camYaw = p.yaw;
+    this.faceTo(Math.atan2(-p.x, -p.z));
+  }
+
+  /** Turns the player and snaps the camera straight behind them. */
+  private faceTo(yaw: number) {
+    this.player.yaw = yaw;
+    this.camYaw = yaw;
+    this.camLookYaw = 0;
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -205,17 +215,16 @@ export class Game {
       const d = JSON.parse(raw) as SaveData;
       this.applySeed(urlSeed() ?? d.seed);
       this.inventory.load(d.inventory);
-      this.player.allocated = d.allocated;
+      this.player.allocated = addAttributes(emptyAttributes(), d.allocated ?? {});
       this.player.level = d.level;
       this.player.xp = d.xp;
-      this.player.attrPoints = d.attrPoints;
+      this.player.attrPoints = Number.isFinite(d.attrPoints) ? Math.max(0, Math.floor(d.attrPoints)) : 0;
       this.player.setClass(d.classId, this.inventory);
       this.player.x = d.x;
       this.player.z = d.z;
       this.player.y = heightAt(d.x, d.z);
       this.player.onGround = true;
-      this.player.yaw = Math.atan2(-d.x, -d.z);
-      this.camYaw = this.player.yaw;
+      this.faceTo(Math.atan2(-d.x, -d.z));
       this.quests.load(d.quests);
       this.discovered = new Set(d.discovered);
       this.bossesDefeated = new Set(d.bossesDefeated);
@@ -303,6 +312,7 @@ export class Game {
       this.updateLook(dt);
       if (this.mode === "playing") {
         this.updatePlayer(dt);
+        this.followPlayer(dt);
         this.updateSpawns(dt);
         this.updateBosses();
         for (const m of this.monsters) updateMonster(m, this, dt);
@@ -337,13 +347,23 @@ export class Game {
       this.camDist = 11;
       return;
     }
-    this.camYaw -= look.dx * 0.0052 * this.lookSens;
+    if (look.dx !== 0) {
+      this.camLookYaw = angleDelta(0, this.camLookYaw - look.dx * 0.0052 * this.lookSens);
+      this.lookHoldT = LOOK_HOLD;
+    }
     this.camPitch = clamp(this.camPitch + look.dy * 0.0038 * this.lookSens, -0.12, 1.25);
     this.camDist = clamp(this.camDist + look.zoom * 0.008, 4, 15);
-    if (inp.isKey("ArrowLeft")) this.camYaw += 1.9 * dt;
-    if (inp.isKey("ArrowRight")) this.camYaw -= 1.9 * dt;
-    if (inp.isKey("ArrowUp")) this.camPitch = clamp(this.camPitch - 1.2 * dt, -0.12, 1.25);
-    if (inp.isKey("ArrowDown")) this.camPitch = clamp(this.camPitch + 1.2 * dt, -0.12, 1.25);
+  }
+
+  /**
+   * Camera stays attached behind the player: it trails player.yaw (plus any manual look offset) with a short
+   * exponential lag, and the manual offset recenters once the player walks and stops dragging.
+   */
+  private followPlayer(dt: number) {
+    this.lookHoldT = Math.max(0, this.lookHoldT - dt);
+    if (this.moveIntent && this.lookHoldT <= 0) this.camLookYaw *= 1 - damp(CAM_RECENTER, dt);
+    const target = this.player.yaw + this.camLookYaw;
+    this.camYaw += angleDelta(this.camYaw, target) * damp(CAM_FOLLOW, dt);
   }
 
   private updatePlayer(dt: number) {
@@ -376,12 +396,15 @@ export class Game {
     p.mana = Math.min(s.maxMana, p.mana + s.manaRegen * dt);
     if (isSafe(p.x, p.z)) p.hp = Math.min(s.maxHp, p.hp + s.maxHp * 0.06 * dt);
 
+    // Tank-style controls: x turns the character (and the attached camera), y walks along its facing.
     const mv = inp.moveVec();
-    const fx = Math.sin(this.camYaw);
-    const fz = Math.cos(this.camYaw);
-    const wx = -fz * mv.x + fx * mv.y;
-    const wz = fx * mv.x + fz * mv.y;
-    const mag = Math.hypot(wx, wz);
+    this.moveIntent = mv.x !== 0 || mv.y !== 0;
+    if (mv.x !== 0 && !p.attacking && !p.rolling) p.yaw = angleDelta(0, p.yaw - mv.x * TURN_RATE * dt);
+    const fx = Math.sin(p.yaw);
+    const fz = Math.cos(p.yaw);
+    const fwd = mv.y < 0 ? mv.y * BACK_SPEED : mv.y;
+    const wx = fx * fwd;
+    const wz = fz * fwd;
     const wet = heightAt(p.x, p.z) < -0.2 && p.onGround ? 0.6 : 1;
     const slowMult = (p.slowT > 0 ? 0.5 : 1) * wet;
     const speed = (s.speed / WALK_DIV) * slowMult;
@@ -398,10 +421,6 @@ export class Game {
         p.vx = approach(p.vx, wx * speed * k, (p.onGround ? 70 : 28) * dt);
         p.vz = approach(p.vz, wz * speed * k, (p.onGround ? 70 : 28) * dt);
       }
-      if (mag > 0.1 && !p.attacking) {
-        const target = Math.atan2(wx, wz);
-        p.yaw += angleDelta(p.yaw, target) * Math.min(1, 14 * dt);
-      }
       if (Math.hypot(p.vx, p.vz) > 0.4 && p.onGround) p.walkPhase += (Math.hypot(p.vx, p.vz) / 1.15) * dt;
 
       if (inp.consume("jump") && p.onGround) {
@@ -409,8 +428,8 @@ export class Game {
         p.onGround = false;
         this.burst(p.x, p.y + 0.1, p.z, "#e8f3d8", 4, 2.5, "circle");
       }
-      if (inp.consume("roll")) this.tryRoll(mag > 0.1 ? Math.atan2(wx, wz) : p.yaw);
-      if ((inp.consume("attack") || inp.isHeld("attack")) && !p.attacking) this.tryAttack(mag > 0.1 ? [wx / mag, wz / mag] : [fx, fz]);
+      if (inp.consume("roll")) this.tryRoll(p.yaw);
+      if ((inp.consume("attack") || inp.isHeld("attack")) && !p.attacking) this.tryAttack([fx, fz]);
     }
     if (inp.consume("potion")) this.usePotion();
     if (inp.consume("interact")) this.interact();
@@ -669,7 +688,7 @@ export class Game {
       const p = this.player;
       this.burst(p.x, p.y + 1, p.z, "#ffd76a", 36, 7, "spark");
       this.burst(p.x, p.y + 0.1, p.z, "#ffe9a8", 1, 0, "ring");
-      this.toast(`NÍVEL ${p.level}! +${gained * 5} pontos de atributo`, "#ffd76a");
+      this.toast(`NÍVEL ${p.level}! ${pointsLabel(gained * POINTS_PER_LEVEL)}`, "#ffd76a");
       this.save();
     }
   }
@@ -729,7 +748,7 @@ export class Game {
     p.mana = p.stats.maxMana;
     p.slowT = 0;
     p.invulnT = 2;
-    this.camYaw = Math.atan2(-p.x, -p.z);
+    this.faceTo(Math.atan2(-p.x, -p.z));
     this.monsters = this.monsters.filter((m) => m.def.boss || Math.hypot(m.x - p.x, m.z - p.z) > 60);
     if (lost) this.toast(`Você perdeu ${formatMoney(lost)}`, "#ff8a8a");
     this.save();
@@ -1106,7 +1125,7 @@ export class Game {
     p.z = wp.z + (wp.id === "vila" ? 9 : wp.id === "acampamento" ? 5 : 4);
     p.y = heightAt(p.x, p.z);
     p.vx = p.vy = p.vz = 0;
-    this.camYaw = Math.atan2(wp.x - p.x, wp.z - p.z) + Math.PI;
+    this.faceTo(Math.atan2(wp.x - p.x, wp.z - p.z) + Math.PI);
     this.monsters = this.monsters.filter((m) => m.def.boss);
     this.burst(p.x, p.y + 1, p.z, "#9fd8ff", 30, 7, "spark");
     this.notify();
@@ -1215,6 +1234,17 @@ export class Game {
     return this.monsters.find((m) => m.def.boss && !m.dead && Math.hypot(m.x - p.x, m.z - p.z) < 160);
   }
 }
+
+/** Character turn speed (rad/s) at full left/right input. */
+const TURN_RATE = 2.6;
+/** Walking backwards is slower than forwards. */
+const BACK_SPEED = 0.6;
+/** Camera yaw follow rate: high enough to stay behind the player, low enough to avoid a jarring snap. */
+const CAM_FOLLOW = 9;
+/** How fast a manual look offset recenters behind the player while walking. */
+const CAM_RECENTER = 3.5;
+/** Seconds after the last drag before the camera starts recentering. */
+const LOOK_HOLD = 0.6;
 
 function angleDelta(a: number, b: number) {
   let d = (b - a) % (Math.PI * 2);

@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 import { getClass } from "../../game/classes/registry";
-import { ATTR_BAR_MAX, ATTR_INFO, ATTRIBUTES } from "../../game/stats/attributes";
+import { ATTR_BAR_MAX, ATTR_INFO, ATTRIBUTES, POINTS_PER_LEVEL } from "../../game/stats/attributes";
 import { Portrait } from "../art";
 import { useGame, useSnapshot } from "../useGame";
 import { Panel } from "./Panel";
@@ -46,7 +46,7 @@ export function ProfilePanel({ onClose }: { onClose: () => void }) {
                   style={{ background: "radial-gradient(circle at 35% 30%, #ffffff, #8fd3ff 45%, #2f86e8)", animationDelay: `${i * 0.12}s` }}
                 />
               ))}
-              {s.attrPoints === 0 && <span className="text-[11px] font-bold text-white/80">Suba de nível para ganhar 5</span>}
+              {s.attrPoints === 0 && <span className="text-[11px] font-bold text-white/80">Suba de nível para ganhar {POINTS_PER_LEVEL === 1 ? "1 ponto" : `${POINTS_PER_LEVEL} pontos`}</span>}
               {s.attrPoints > 15 && <span className="text-xs font-black text-white">+{s.attrPoints - 15}</span>}
             </div>
           </div>

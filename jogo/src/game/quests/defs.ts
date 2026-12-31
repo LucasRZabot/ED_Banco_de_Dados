@@ -40,7 +40,7 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
       { type: "kill", target: "goblin", count: 8, label: "Derrote Goblins" },
       { type: "collect", tag: "adaga_incomum", count: 1, label: "Adaga Incomum" },
     ],
-    rewards: { xp: 220, coins: 80, attrPoints: 3 },
+    rewards: { xp: 220, coins: 80, attrPoints: 1 },
     icon: "goblin",
   },
   {
@@ -61,7 +61,7 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     title: "O Cavaleiro Corrompido",
     description: "Um antigo protetor da vila foi corrompido. Liberte sua alma.",
     objectives: [{ type: "kill", target: "cavaleiro", count: 1, label: "Derrote o Cavaleiro" }],
-    rewards: { xp: 1800, coins: 900, attrPoints: 3, item: { minRarity: "epico", level: 18, label: "Baú Épico" } },
+    rewards: { xp: 1800, coins: 900, attrPoints: 1, item: { minRarity: "epico", level: 18, label: "Baú Épico" } },
     icon: "cavaleiro",
   },
   {
@@ -78,7 +78,7 @@ const FIXED_MAIN: Omit<QuestDef, "id" | "kind" | "number">[] = [
     rewards: {
       xp: 6000,
       coins: 3000,
-      attrPoints: 5,
+      attrPoints: 2,
       item: { minRarity: "lendario", level: 28, label: "Baú Lendário" },
     },
     icon: "dragao",
@@ -154,7 +154,7 @@ export const SIDE_QUESTS: QuestDef[] = [
     title: "Estrada Segura",
     description: "Bandidos atacam as caravanas da Ferreira Bia. Dê uma lição neles.",
     objectives: [{ type: "kill", target: "bandido", count: 6, label: "Derrote Bandidos" }],
-    rewards: { xp: 380, coins: 260, attrPoints: 2 },
+    rewards: { xp: 380, coins: 260, attrPoints: 1 },
     icon: "bandido",
     giver: "bia",
   },

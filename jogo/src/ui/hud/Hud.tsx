@@ -2,6 +2,7 @@ import { Backpack, Map as MapIcon, ScrollText, Settings, User } from "lucide-rea
 import { useEffect, useRef, useState } from "react";
 import { getClass } from "../../game/classes/registry";
 import { formatMoney } from "../../game/loot/items";
+import { POINTS_PER_LEVEL, pointsLabel } from "../../game/stats/attributes";
 import { Portrait, MonsterIcon } from "../art";
 import { useSnapshot } from "../useGame";
 import type { PanelId } from "../panels/types";
@@ -172,13 +173,13 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
       {s.levelUp && (
         <div className="absolute inset-x-0 top-[22%] text-center animate-pop-in">
           <div className="shine-text text-5xl font-black italic drop-shadow-[0_3px_0_rgba(0,0,0,0.3)]">NÍVEL {s.level}!</div>
-          <div className="mt-1 text-sm font-extrabold text-white text-outline">+5 pontos de atributo</div>
+          <div className="mt-1 text-sm font-extrabold text-white text-outline">{pointsLabel(POINTS_PER_LEVEL)}</div>
         </div>
       )}
 
       {finePointer && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/30 px-3 py-1 text-[11px] font-bold text-white/90 backdrop-blur-sm">
-          WASD mover · Mouse/setas câmera · Espaço pular · J/Clique atacar · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
+          W/S ou ↑/↓ andar · A/D ou ←/→ girar · Mouse câmera · Espaço pular · J/Clique atacar · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
         </div>
       )}
     </div>

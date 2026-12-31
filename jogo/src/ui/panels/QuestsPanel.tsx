@@ -1,5 +1,6 @@
 import type { QuestDef } from "../../game/quests/defs";
 import { formatMoney } from "../../game/loot/items";
+import { pointsLabel } from "../../game/stats/attributes";
 import { NPCS } from "../../game/world/npcs";
 import { MonsterIcon } from "../art";
 import { useGame, useSnapshot } from "../useGame";
@@ -9,7 +10,7 @@ export function rewardText(def: QuestDef): string[] {
   const r = def.rewards;
   const out = [`+${r.xp} XP`, `+${formatMoney(r.coins)}`];
   if (r.potions) out.push(`+${r.potions} Poção${r.potions > 1 ? "es" : ""}`);
-  if (r.attrPoints) out.push(`+${r.attrPoints} pontos de atributo`);
+  if (r.attrPoints) out.push(pointsLabel(r.attrPoints));
   if (r.item) out.push(r.item.label);
   return out;
 }
