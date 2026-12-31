@@ -5,7 +5,8 @@ import { getWorldSeed, heightAt, terrainColor } from "../world/terrain";
 
 const FINE_CELL = 2;
 const JITTER = 0.5;
-const SKIRT = 4;
+const SKIRT = [4, 4, 7];
+const CELLS = [16, 8, 4];
 
 /** Deterministic xz jitter per fine-grid vertex, so neighbouring chunks agree on shared vertices. */
 function jitter(ix: number, iz: number, seed: number): [number, number] {
@@ -14,11 +15,11 @@ function jitter(ix: number, iz: number, seed: number): [number, number] {
 }
 
 /**
- * Builds a flat-shaded, non-indexed terrain patch. lod 0 = 16x16 cells, lod 1 = 8x8 cells.
+ * Builds a flat-shaded, non-indexed terrain patch. lod 0 = 16x16 cells, lod 1 = 8x8, lod 2 = 4x4.
  * Each triangle gets one colour sampled from the biome palette (slope, altitude, shore).
  */
-export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1): THREE.BufferGeometry {
-  const n = lod === 0 ? 16 : 8;
+export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THREE.BufferGeometry {
+  const n = CELLS[lod];
   const step = CHUNK / n;
   const fineStep = Math.round(step / FINE_CELL);
   const seed = getWorldSeed();
@@ -126,7 +127,8 @@ export function buildChunkGeometry(cx: number, cz: number, lod: 0 | 1): THREE.Bu
       }
     };
     const A = [ax, ay, az], B = [bx, by, bz];
-    const A2 = [ax, ay - SKIRT, az], B2 = [bx, by - SKIRT, bz];
+    const drop = SKIRT[lod];
+    const A2 = [ax, ay - drop, az], B2 = [bx, by - drop, bz];
     tri(A, B, B2);
     tri(A, B2, A2);
   };

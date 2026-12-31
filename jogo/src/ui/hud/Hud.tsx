@@ -1,4 +1,4 @@
-import { Backpack, Map as MapIcon, ScrollText, User } from "lucide-react";
+import { Backpack, Map as MapIcon, ScrollText, Settings, User } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getClass } from "../../game/classes/registry";
 import { formatMoney } from "../../game/loot/items";
@@ -141,6 +141,9 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
         <MenuButton testId="menu-map" label="Mapa" onClick={() => open("map")}>
           <MapIcon size={19} />
         </MenuButton>
+        <MenuButton testId="menu-options" label="Opções" onClick={() => open("options")}>
+          <Settings size={19} />
+        </MenuButton>
       </div>
 
       {/* Toasts */}
@@ -175,7 +178,7 @@ export function Hud({ open }: { open: (p: PanelId) => void }) {
 
       {finePointer && (
         <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/30 px-3 py-1 text-[11px] font-bold text-white/90 backdrop-blur-sm">
-          WASD mover · Mouse/setas câmera · Espaço pular · J/Clique atacar · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M menus
+          WASD mover · Mouse/setas câmera · Espaço pular · J/Clique atacar · Shift/K rolar · Q poção · E interagir · G mouse livre · P/I/L/M/O menus
         </div>
       )}
     </div>

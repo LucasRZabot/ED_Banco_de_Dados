@@ -15,6 +15,7 @@ import { QuestManager, type QuestSave, type QuestState } from "./quests/manager"
 import type { AttrKey, Attributes } from "./stats/attributes";
 import { BIOMES, levelAtDistance } from "./world/biomes";
 import { NPCS } from "./world/npcs";
+import { loadSettings, sanitizeSettings, storeSettings, type GameSettings, type QualityPref } from "./settings";
 import { collide, resetChunkProps } from "./world/props";
 import { biomeAt, getLairs, getWaypoints, getWorldSeed, heightAt, isSafe, SAFE_R, setWorldSeed, slopeAt } from "./world/terrain";
 
@@ -52,6 +53,7 @@ interface SaveData {
   quests: QuestSave;
   discovered: string[];
   bossesDefeated: string[];
+  settings?: GameSettings;
 }
 
 const SAVE_KEY = "ether2050-save-v2-3d";
@@ -116,6 +118,9 @@ export class Game {
   seed = 1;
   /** Pointer lock / mouse look sensitivity multiplier. */
   lookSens = 1;
+  settings: GameSettings = loadSettings();
+  /** Written by the renderer about once a second; read by the options panel. */
+  perf = { fps: 0, step: 0, label: "" };
 
   private spawnT = 0;
   private saveT = 0;
@@ -214,6 +219,7 @@ export class Game {
       this.quests.load(d.quests);
       this.discovered = new Set(d.discovered);
       this.bossesDefeated = new Set(d.bossesDefeated);
+      if (d.settings && !new URLSearchParams(window.location.search).get("quality")) this.settings = sanitizeSettings(d.settings);
       this.monsters = [];
       this.mode = "playing";
       this.toast("Jornada retomada", "#9fd8ff");
@@ -242,12 +248,20 @@ export class Game {
       quests: this.quests.serialize(),
       discovered: [...this.discovered],
       bossesDefeated: [...this.bossesDefeated],
+      settings: this.settings,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(d));
     } catch {
       /* storage may be unavailable (private mode) */
     }
+  }
+
+  setQuality(quality: QualityPref) {
+    this.settings = { ...this.settings, quality };
+    storeSettings(this.settings);
+    this.save();
+    this.notify();
   }
 
   // ---------------------------------------------------------------- UI store
@@ -1250,6 +1264,7 @@ export interface GameSnapshot {
   playerZ: number;
   heading: number;
   seed: number;
+  quality: QualityPref;
   discovered: string[];
   bossesDefeated: string[];
   toasts: Toast[];
@@ -1308,6 +1323,7 @@ function buildSnapshot(g: Game, version: number): GameSnapshot {
     playerZ: p.z,
     heading: g.camYaw,
     seed: g.seed,
+    quality: g.settings.quality,
     discovered: [...g.discovered],
     bossesDefeated: [...g.bossesDefeated],
     toasts: [...g.toasts],
