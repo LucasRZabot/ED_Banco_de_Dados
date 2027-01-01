@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { canViewBill, canViewContract, canViewDashboard, canViewInvoice, canViewOwnSubmission, canViewQuote } from "@/lib/access";
+import {
+  canManageMenu,
+  canViewBill,
+  canViewContract,
+  canViewDashboard,
+  canViewInvoice,
+  canViewOwnSubmission,
+  canViewQuote,
+} from "@/lib/access";
 import { canAccessPath } from "@/lib/roles";
 
 describe("visibilidade da chefia", () => {
@@ -42,5 +50,19 @@ describe("visibilidade da chefia", () => {
     expect(canAccessPath("FINANCEIRO", "/dashboard")).toBe(true);
     expect(canAccessPath("REQUESTER", "/dashboard")).toBe(false);
     expect(canAccessPath("ADMIN", "/dashboard")).toBe(false);
+  });
+
+  it("só a nutrição acessa refeições e cardápio do SND", () => {
+    expect(canManageMenu({ id: "nutri", role: "NUTRITION" })).toBe(true);
+    expect(canManageMenu({ id: "fin", role: "FINANCEIRO" })).toBe(false);
+    expect(canManageMenu({ id: "chefia", role: "REQUESTER" })).toBe(false);
+    expect(canManageMenu({ id: "ti", role: "ADMIN" })).toBe(false);
+    expect(canAccessPath("NUTRITION", "/nutricao/cardapios")).toBe(true);
+    expect(canAccessPath("NUTRITION", "/nutricao/refeicoes/segunda")).toBe(true);
+    expect(canAccessPath("NUTRITION", "/dashboard")).toBe(false);
+    expect(canAccessPath("NUTRITION", "/chamados")).toBe(false);
+    expect(canAccessPath("FINANCEIRO", "/nutricao/cardapios")).toBe(false);
+    expect(canAccessPath("ADMIN", "/nutricao/refeicoes")).toBe(false);
+    expect(canAccessPath("REQUESTER", "/nutricao/cardapios/novo")).toBe(false);
   });
 });

@@ -23,3 +23,8 @@ export function canViewBill(viewer: Viewer) {
 export const canViewQuote = canViewBill;
 export const canViewContract = canViewBill;
 export const canViewDashboard = canViewBill;
+
+/** Refeições e cardápio do SND ficam com a nutrição. */
+export function canManageMenu(viewer: Viewer) {
+  return viewer.role === "NUTRITION";
+}

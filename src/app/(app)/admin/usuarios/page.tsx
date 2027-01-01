@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireAdmin } from "@/lib/dal";
+import { ROLE_BADGE } from "@/lib/roles";
 import { db } from "@/lib/db";
 import { CreateUserButton, UserRowActions } from "./user-dialogs";
 
@@ -67,7 +68,7 @@ export default async function UsersPage() {
                 </TableCell>
                 <TableCell>
                   <Badge variant={u.role === "REQUESTER" ? "outline" : u.role === "ADMIN" ? "default" : "secondary"}>
-                    {u.role === "ADMIN" ? "Administrador" : u.role === "FINANCEIRO" ? "Financeiro" : "Chefia"}
+                    {ROLE_BADGE[u.role]}
                   </Badge>
                 </TableCell>
                 <TableCell>{u.sector?.name ?? "—"}</TableCell>

@@ -13,6 +13,7 @@ const SECTORS = [
   { name: "Centro Cirúrgico", costCenter: "3.02.001" },
   { name: "Farmácia", costCenter: "3.03.001" },
   { name: "Laboratório", costCenter: "3.04.001" },
+  { name: "Nutrição e Dietética", costCenter: "3.05.001" },
 ];
 
 function required(name: string) {
@@ -25,7 +26,7 @@ async function ensureUser(data: {
   email: string;
   name: string;
   password: string;
-  role: "ADMIN" | "FINANCEIRO" | "REQUESTER";
+  role: "ADMIN" | "FINANCEIRO" | "REQUESTER" | "NUTRITION";
   sectorId: string;
 }) {
   const email = data.email.toLowerCase();
@@ -73,6 +74,18 @@ async function main() {
     role: "REQUESTER",
     sectorId: sectors.get("UTI Adulto")!,
   });
+  const nutritionEmail = process.env.SEED_NUTRITION_EMAIL;
+  const nutritionPassword = process.env.SEED_NUTRITION_PASSWORD;
+  const nutrition =
+    nutritionEmail && nutritionPassword
+      ? await ensureUser({
+          email: nutritionEmail,
+          name: "Nutricionista SND",
+          password: nutritionPassword,
+          role: "NUTRITION",
+          sectorId: sectors.get("Nutrição e Dietética")!,
+        })
+      : null;
 
   const suppliers = [
     { legalName: "Hospitalar Distribuidora Ltda", tradeName: "Hospitalar", cnpj: cnpjFromBase("112223330001") },
@@ -88,7 +101,7 @@ async function main() {
 
   console.log(`Setores: ${sectors.size}`);
   console.log(`Fornecedores: ${suppliers.length}`);
-  for (const { user, created } of [admin, financeiro, chefia]) {
+  for (const { user, created } of [admin, financeiro, chefia, ...(nutrition ? [nutrition] : [])]) {
     console.log(`${created ? "Criado" : "Já existia"}: ${user.email} (${user.role})`);
   }
 }

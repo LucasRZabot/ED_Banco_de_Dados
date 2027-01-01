@@ -1,6 +1,7 @@
 import {
   Banknote,
   Bell,
+  CalendarDays,
   ClipboardList,
   FileSignature,
   FileText,
@@ -8,6 +9,7 @@ import {
   Receipt,
   Building,
   Users,
+  UtensilsCrossed,
   type LucideIcon,
 } from "lucide-react";
 import type { AppRole } from "@/lib/roles";
@@ -39,6 +41,13 @@ export const NAV_GROUPS: NavGroup[] = [
       { title: "Notas Fiscais", href: "/notas-fiscais", icon: Receipt, roles: ["FINANCEIRO", "REQUESTER"] },
       { title: "Boletos", href: "/boletos", icon: Banknote, roles: ["FINANCEIRO"] },
       { title: "Contratos", href: "/contratos", icon: FileSignature, roles: ["FINANCEIRO"] },
+    ],
+  },
+  {
+    label: "Nutrição",
+    items: [
+      { title: "Cardápios", href: "/nutricao/cardapios", icon: UtensilsCrossed, roles: ["NUTRITION"] },
+      { title: "Refeições", href: "/nutricao/refeicoes", icon: CalendarDays, roles: ["NUTRITION"] },
     ],
   },
   {
